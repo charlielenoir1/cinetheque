@@ -463,13 +463,15 @@ const questions = [
   ['fame', 'Valeur sûre ou découverte ?', () => [['sure', 'Une valeur sûre'], ['gem', 'Une pépite peu connue'], ['', 'Les deux me vont']]],
   ['plat', 'Tes plateformes ?', () => []],
 ];
-// Plateformes disponibles en France selon TMDB, les plus courantes d'abord. Le choix est gardé d'une fois sur l'autre.
-const usual = [/^netflix$/, /^amazon prime video$/, /^disney( plus|\+)$/, /^canal ?(\+|plus)$/, /^(hbo )?max$/, /^apple tv ?(\+|plus)$/, /^paramount ?(\+|plus)$/, /^crunchyroll$/, /^arte/, /^france ?\.?tv/, /^tf1/, /^m6/, /^mubi$/, /^(adn|animation digital network)$/, /^ocs/, /^universal ?(\+|plus)/];
-let plats = read('cine.plats', []).filter(x => Number.isInteger(x?.id)), offers = null, allOffers = false;
+// Les principales plateformes par abonnement en France : nom affiché, identifiant TMDB, nom de secours. Le choix est gardé d'une fois sur l'autre.
+const usual = [
+  ['Netflix', 8, /^netflix$/], ['Prime Video', 119, /^amazon prime video$/], ['Disney+', 337, /^disney ?(\+|plus)$/], ['Canal+', 381, /^canal ?(\+|plus)$/],
+  ['HBO Max', 1899, /^(hbo )?max$/], ['Apple TV+', 350, /^apple tv ?(\+|plus)$/], ['Paramount+', 531, /^paramount ?(\+|plus)/], ['Crunchyroll', 283, /^crunchyroll$/],
+];
+let plats = read('cine.plats', []).filter(x => Number.isInteger(x?.id)), offers = null;
 async function loadOffers() {
-  const rs = await Promise.all(['movie', 'tv'].map(t => api('watch/providers/' + t, { watch_region: 'FR' }))), m = new Map();
-  for (const x of rs.flatMap(r => r.results)) if (!m.has(x.provider_id)) { const n = usual.findIndex(u => u.test(fold(x.provider_name).trim())); m.set(x.provider_id, { id: x.provider_id, name: x.provider_name, logo: x.logo_path || '', rank: n < 0 ? 100 + (x.display_priorities?.FR ?? x.display_priority ?? 999) : n }); }
-  offers = [...m.values()].sort((a, b) => a.rank - b.rank);
+  const rs = await Promise.all(['movie', 'tv'].map(t => api('watch/providers/' + t, { watch_region: 'FR' }))), l = rs.flatMap(r => r.results || []);
+  offers = usual.flatMap(([name, id, re]) => { const x = l.find(o => o.provider_id === id) || l.find(o => re.test(fold(o.provider_name).trim())); return x ? [{ id: x.provider_id, name, logo: x.logo_path || '' }] : []; });
 }
 async function askPlats() {
   const box = () => route() === 'ce-soir' && questions[step]?.[0] === 'plat' && $('#plats');
@@ -477,9 +479,10 @@ async function askPlats() {
     try { await loadOffers(); } catch (e) { if (box()) box().innerHTML = `<p class="soft">${esc(e.message)}</p><button class="btn" data-act="retry">Réessayer</button>`; return; }
   }
   if (!box()) return;
-  const common = Math.max(8, offers.filter(o => o.rank < 100).length), on = o => plats.some(x => x.id === o.id);
-  const l = offers.filter((o, i) => allOffers || i < common || on(o));
-  box().innerHTML = `<div class="choices many plats">${l.map(o => `<button data-act="plat" data-v="${o.id}" aria-pressed="${on(o)}">${o.logo ? `<img alt="" src="${esc(img(o.logo, 'w92'))}">` : ''}<span>${esc(o.name)}</span></button>`).join('')}</div>${l.length < offers.length ? '<button class="btn wide" data-act="allplats">Voir toutes les plateformes</button>' : ''}<p class="soft small again">Disponibilités en France, fournies par JustWatch.</p>`;
+  const kept = plats.flatMap(x => offers.filter(o => o.id === x.id).map(o => ({ id: o.id, name: o.name })));
+  if (offers.length && JSON.stringify(kept) !== JSON.stringify(plats)) { plats = kept; write('cine.plats', plats); $('#platok').disabled = !plats.length; } // un ancien choix qui n'est plus proposé ne doit pas filtrer en cachette
+  const on = o => plats.some(x => x.id === o.id);
+  box().innerHTML = `<div class="choices many plats">${offers.map(o => `<button data-act="plat" data-v="${o.id}" aria-pressed="${on(o)}">${o.logo ? `<img alt="" src="${esc(img(o.logo, 'w92'))}">` : ''}<span>${esc(o.name)}</span></button>`).join('')}</div><p class="soft small again">Disponibilités en France, fournies par JustWatch.</p>`;
 }
 let ans = {}, step = 0, pool = null, relaxed = '', quizSeq = 0;
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -663,7 +666,7 @@ view.addEventListener('click', e => {
     reskip() { skipped = new Set(); reached = {}; past = []; write('cine.skip', []); write('cine.deck', {}); startDeck(); },
     answer() { answer(v); },
     plat() { const n = +v, o = offers.find(x => x.id === n), had = plats.some(x => x.id === n); plats = had ? plats.filter(x => x.id !== n) : [...plats, { id: n, name: o.name }]; write('cine.plats', plats); b.setAttribute('aria-pressed', !had); $('#platok').disabled = !plats.length; },
-    platok() { answer(plats.map(x => x.id)); }, noplat() { answer([]); }, allplats() { allOffers = true; askPlats(); }, prev() { step--; render(); }, edit() { step = +v; render(); scrollTo(0, 0); },
+    platok() { answer(plats.map(x => x.id)); }, noplat() { answer([]); }, prev() { step--; render(); }, edit() { step = +v; render(); scrollTo(0, 0); },
     restart() { ans = {}; step = 0; pool = null; quizSeq++; render(); scrollTo(0, 0); },
     other() { pool.push(pool.shift()); drawPick(); scrollTo(0, 0); },
     pickwatch() { const q = pool[0].id; if (items[q]?.status === 'watch') drop(q); else { put(q, { status: 'watch' }); render(); toast('Ajouté à À voir'); } },
