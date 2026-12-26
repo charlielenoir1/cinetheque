@@ -1,0 +1,294 @@
+'use strict';
+{
+/* ---------- Données (sur le téléphone uniquement) ---------- */
+const $ = s => document.querySelector(s), view = $('#view');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { toast('Stockage plein : modification non enregistrée'); return false; } };
+let items = read('cine.items', {}), key = read('cine.key', ''), prefs = { type: '', sort: 'added', genre: '', ...read('cine.prefs', {}) };
+const save = () => write('cine.items', items);
+const today = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); };
+const dec = n => n.toFixed(1).replace('.', ',');
+const mean = a => a.reduce((s, n) => s + n, 0) / a.length;
+const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+const fold = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const kind = t => t === 'tv' ? 'Série' : 'Film';
+
+/* ---------- TMDB ---------- */
+async function api(path, params = {}) {
+  const u = new URL('https://api.themoviedb.org/3/' + path), headers = {};
+  for (const [k, v] of Object.entries({ language: 'fr-FR', ...params })) u.searchParams.set(k, v);
+  if (key.startsWith('eyJ')) headers.Authorization = 'Bearer ' + key; else u.searchParams.set('api_key', key);
+  let r;
+  try { r = await fetch(u, { headers, signal: AbortSignal.timeout(15000) }); } catch { throw Error('Connexion impossible. Vérifie ton accès à Internet.'); }
+  if (r.status === 401) throw Error('Clé TMDB refusée. Tu peux la changer dans Bilan.');
+  if (!r.ok) throw Error('TMDB ne répond pas correctement (erreur ' + r.status + ').');
+  return r.json();
+}
+const img = (p, w) => p ? `https://image.tmdb.org/t/p/${w}${p}` : '';
+const known = new Map(); // fiches vues pendant cette session, pas encore enregistrées
+function brief(r, type = r.media_type) {
+  const it = { id: type + '-' + r.id, type, tid: r.id, title: r.title || r.name || 'Sans titre', year: (r.release_date || r.first_air_date || '').slice(0, 4), poster: r.poster_path || '', vote: r.vote_average || 0, votes: r.vote_count || 0 };
+  if (!known.get(it.id)?.full) known.set(it.id, it);
+  return it;
+}
+async function details(id) {
+  const [type, tid] = id.split('-');
+  const r = await api(`${type}/${tid}`, { append_to_response: 'credits,recommendations' });
+  const it = brief(r, type);
+  it.full = true;
+  it.genres = (r.genres || []).map(g => g.name);
+  if (type === 'movie') it.runtime = r.runtime || 0;
+  else {
+    it.runtime = r.episode_run_time?.[0] || r.last_episode_to_air?.runtime || 0;
+    it.seasons = (r.seasons || []).filter(s => s.season_number > 0 && s.air_date && s.air_date <= today()).map(s => ({ n: s.season_number, c: s.episode_count || 0 }));
+  }
+  known.set(id, it);
+  if (items[id]) { // rafraîchit la note moyenne sans toucher aux données perso
+    const had = items[id].full;
+    Object.assign(items[id], it);
+    if (!had && type === 'tv' && items[id].status === 'seen' && !items[id].seen?.length) items[id].seen = it.seasons.map(s => s.n);
+    save();
+  }
+  return { it, r };
+}
+async function complete() { // complète durée et genres des ajouts rapides
+  if (!key) return;
+  for (const it of Object.values(items).filter(i => !i.full).slice(0, 20)) { try { await details(it.id); } catch { return; } }
+}
+function put(id, change) {
+  const base = items[id] || { ...known.get(id), added: Date.now(), rating: 0, date: '', note: '', fav: false };
+  if (!base.id) return;
+  const was = base.status;
+  items[id] = { ...base, ...change, mod: Date.now() };
+  const it = items[id];
+  if (it.status === 'seen' && was !== 'seen') { it.added = Date.now(); if (it.type === 'tv' && !it.seen?.length) it.seen = (it.seasons || []).map(s => s.n); }
+  save();
+}
+function drop(id) {
+  const old = items[id];
+  delete items[id]; save(); render();
+  toast(`« ${old.title} » retiré`, 'Annuler', () => { items[id] = old; save(); render(); });
+}
+
+/* ---------- Morceaux d'interface ---------- */
+let toastT;
+function toast(msg, label, fn) {
+  const t = $('#toast'); t.textContent = '';
+  t.append(Object.assign(document.createElement('span'), { textContent: msg }));
+  if (label) t.append(Object.assign(document.createElement('button'), { textContent: label, onclick() { t.className = ''; fn(); } }));
+  t.className = 'show'; clearTimeout(toastT); toastT = setTimeout(() => t.className = '', label ? 6000 : 3200);
+}
+const heart = '<svg class="fav" viewBox="0 0 24 24" aria-label="Coup de cœur"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg>';
+const poster = (it, w = 'w342') => `<div class="poster">${esc(it.title)}${it.poster ? `<img loading="lazy" alt="" src="${esc(img(it.poster, w))}">` : ''}${items[it.id]?.fav ? heart : ''}</div>`;
+const pub = it => it.votes ? dec(it.vote) : '–';
+const card = it => `<a class="card" href="#${esc(it.id)}">${poster(it)}<b>${esc(it.title)}</b><span class="notes">${items[it.id]?.rating ? `<span class="mine" aria-label="Ma note">${items[it.id].rating}</span>` : ''}<span>${it.votes ? 'public ' + pub(it) : esc(it.year)}</span></span></a>`;
+const row = it => { const s = items[it.id]?.status === 'seen'; return `<div class="row"><a href="#${esc(it.id)}">${poster(it, 'w185')}<div><strong>${esc(it.title)}</strong><span class="soft small">${kind(it.type)}${it.year ? ', ' + esc(it.year) : ''}<br>Public ${pub(it)}</span></div></a><button class="btn" data-act="quick" data-id="${esc(it.id)}" aria-pressed="${s}" aria-label="${esc(it.title)} : déjà vu">Vu</button></div>`; };
+const screenArt = `<svg viewBox="0 0 420 270" aria-hidden="true"><rect width="420" height="270" rx="14" fill="#3d0f19"/><path d="M70 28h280v128H70z" fill="#ffece6"/><path d="M210 156 70 28h280z" fill="#ffd2c4"/><path d="M0 14A14 14 0 0 1 14 0h70c4 70-12 130-46 172L0 190zM420 14a14 14 0 0 0-14-14h-70c-4 70 12 130 46 172l38 18z" fill="#ff5b3a"/><path d="M22 0h16c2 70-8 125-26 176L0 183v-20C16 110 22 60 22 0zM60 0h12c2 64-10 116-34 158 16-48 22-100 22-158zM398 0h-16c-2 70 8 125 26 176l12 7v-20C404 110 398 60 398 0zM360 0h-12c-2 64 10 116 34 158-16-48-22-100-22-158z" fill="#b5321a"/>${[0, 1, 2, 3, 4, 5].map(i => `<path d="M${22 + i * 64} 222v-22q0-14 14-14h28q14 0 14 14v22z" fill="#75233a"/>`).join('')}${[0, 1, 2, 3, 4, 5, 6].map(i => `<path d="M${-12 + i * 64} 270v-34q0-16 16-16h28q16 0 16 16v34z" fill="${i === 3 ? '#ff5b3a' : '#57182a'}"/>`).join('')}</svg>`;
+const segs = () => `<div class="seg">${[['', 'Tout'], ['movie', 'Films'], ['tv', 'Séries']].map(([v, l]) => `<button data-act="type" data-v="${v}" aria-pressed="${prefs.type === v}">${l}</button>`).join('')}</div>`;
+
+/* ---------- Pages ---------- */
+let filter = '', query = '', page = 1, found = [], more = false, seq = 0;
+const sorts = {
+  added: ['Ajout récent', (a, b) => b.added - a.added],
+  date: ['Vu récemment', (a, b) => (b.date || '').localeCompare(a.date || '') || b.added - a.added],
+  rating: ['Ma note', (a, b) => (b.rating || 0) - (a.rating || 0) || b.vote - a.vote],
+  vote: ['Note du public', (a, b) => b.vote - a.vote],
+  title: ['Titre', (a, b) => a.title.localeCompare(b.title, 'fr')],
+  year: ['Année de sortie', (a, b) => (b.year || '').localeCompare(a.year || '')],
+};
+const all = status => Object.values(items).filter(i => i.status === status);
+function library(status) {
+  const list = all(status), seen = status === 'seen';
+  if (!list.length) {
+    view.innerHTML = `<div class="empty">${screenArt}<h1>${seen ? 'La séance commence' : 'Rien au programme'}</h1><p>${seen ? 'Cherche un film ou une série déjà vu, puis donne-lui une note sur 10.' : 'Garde ici les films et séries que tu veux voir plus tard.'}</p><a class="btn hot" href="#chercher">Chercher un titre</a></div>`;
+    return;
+  }
+  const genres = [...new Set(list.flatMap(i => i.genres || []))].sort((a, b) => a.localeCompare(b, 'fr'));
+  const g = genres.includes(prefs.genre) ? prefs.genre : '';
+  view.innerHTML = `<header class="top"><h1>${seen ? 'Déjà vus' : 'À voir'}</h1><span class="soft" id="count"></span></header>
+  <div class="tools"><input class="field" id="filter" type="search" placeholder="Filtrer par titre" aria-label="Filtrer par titre" value="${esc(filter)}">${segs()}
+  <div class="two"><select class="field" id="sort" aria-label="Trier par">${Object.entries(sorts).map(([k, [l]]) => `<option value="${k}"${k === prefs.sort ? ' selected' : ''}>${l}</option>`).join('')}</select>
+  <select class="field" id="genre" aria-label="Genre"><option value="">Tous les genres</option>${genres.map(x => `<option${x === g ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div></div><div id="list"></div>`;
+  fill(status, g);
+}
+function fill(status, g = $('#genre').value) {
+  const l = all(status).filter(i => (!prefs.type || i.type === prefs.type) && (!g || i.genres?.includes(g)) && fold(i.title).includes(fold(filter.trim()))).sort((sorts[prefs.sort] || sorts.added)[1]);
+  $('#count').textContent = plural(l.length, 'titre');
+  $('#list').innerHTML = l.length ? `<div class="grid">${l.map(card).join('')}</div>` : '<p class="soft">Aucun titre ne correspond à ces filtres.</p>';
+}
+const keyForm = () => `<form id="keyform"><label for="key">Clé API TMDB</label><input class="field" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Colle ta clé ici"><p class="soft small" style="margin:8px 0 14px">Gratuite : crée un compte sur <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a>, puis Paramètres, API. Elle reste sur ce téléphone.</p><button class="btn hot wide">Enregistrer la clé</button></form>`;
+function search() {
+  if (!key) { view.innerHTML = `<div class="empty">${screenArt}<h1>Branche le catalogue</h1><p>Les affiches et les notes du public viennent de TMDB. Il faut une clé, une seule fois.</p></div>${keyForm()}`; return; }
+  view.innerHTML = `<header class="top"><h1>Chercher</h1></header><div class="tools"><input class="field" id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Titre d’un film ou d’une série" aria-label="Titre d’un film ou d’une série" value="${esc(query)}"></div><div id="list"></div>`;
+  if (found.length) results(); else run();
+}
+function results() {
+  const l = $('#list'); if (!l || route() !== 'chercher') return;
+  l.innerHTML = `${query.trim() ? '' : '<h2 style="margin-top:0">Tendances de la semaine</h2>'}${found.map(row).join('') || '<p class="soft">Aucun résultat. Essaie le titre original.</p>'}${more ? '<button class="btn wide" data-act="more">Plus de résultats</button>' : ''}`;
+}
+async function run(next) {
+  const me = ++seq, q = query.trim();
+  page = next ? page + 1 : 1;
+  if (!next) { found = []; if ($('#list')) $('#list').innerHTML = '<p class="soft">Chargement…</p>'; }
+  try {
+    const r = await (q ? api('search/multi', { query: q, page, include_adult: 'false' }) : api('trending/all/week', { page }));
+    if (me !== seq) return;
+    const ids = new Set(found.map(i => i.id));
+    found = found.concat(r.results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => brief(x)).filter(i => !ids.has(i.id)));
+    more = page < r.total_pages; results();
+  } catch (e) {
+    if (me !== seq) return;
+    if (next) { page--; return toast(e.message); }
+    if ($('#list') && route() === 'chercher') $('#list').innerHTML = `<p class="soft">${esc(e.message)}</p><br><button class="btn" data-act="retry">Réessayer</button>`;
+  }
+}
+const loaded = new Map();
+async function detail(id) {
+  const base = items[id] || known.get(id);
+  if (loaded.has(id)) return sheet(id);
+  if (base) sheet(id); else view.innerHTML = '<p class="soft">Chargement…</p>';
+  if (!key) { if (!base) location.hash = 'chercher'; return; }
+  try {
+    const { r } = await details(id);
+    loaded.set(id, r);
+    if (route() === id) { const n = $('#note'), typing = n && document.activeElement === n; if (!typing) sheet(id); }
+  } catch (e) {
+    if (route() !== id) return;
+    if (base) toast(e.message);
+    else view.innerHTML = `<p>${esc(e.message)}</p><br><button class="btn" data-act="retry">Réessayer</button> <a class="btn" href="#chercher">Retour</a>`;
+  }
+}
+function sheet(id) {
+  const it = items[id] || known.get(id), r = loaded.get(id), s = it.status === 'seen';
+  const names = l => l.map(p => esc(p.name)).join(', ');
+  const makers = r ? (it.type === 'tv' ? r.created_by || [] : (r.credits?.crew || []).filter(c => c.job === 'Director')) : [];
+  const cast = r?.credits?.cast?.slice(0, 6) || [];
+  const recs = (r?.recommendations?.results || []).filter(x => x.poster_path).slice(0, 12).map(x => brief(x, x.media_type || it.type));
+  const len = it.type === 'tv' ? (it.seasons?.length ? plural(it.seasons.length, 'saison') : '') : it.runtime ? `${Math.floor(it.runtime / 60)} h ${String(it.runtime % 60).padStart(2, '0')}` : '';
+  view.innerHTML = `<div class="hero"><button class="back" data-act="back" aria-label="Retour"><svg viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button>${r?.backdrop_path ? `<img alt="" src="${esc(img(r.backdrop_path, 'w780'))}">` : ''}</div>
+  <div class="head">${poster(it)}<div><h1>${esc(it.title)}</h1><p class="soft small">${[kind(it.type), esc(it.year), len].filter(Boolean).join(', ')}</p></div></div>
+  <div class="score"><div><span class="big">${it.rating || '–'}</span> <span class="soft">/ 10</span><br>Ma note</div><div><span class="big">${pub(it)}</span> <span class="soft">/ 10</span><br>Public<span class="soft small"> ${it.votes ? `(${it.votes.toLocaleString('fr-FR')} votes)` : ''}</span></div></div>
+  <div class="acts"><button class="btn" data-act="seen" aria-pressed="${s}">Déjà vu</button><button class="btn" data-act="watch" aria-pressed="${it.status === 'watch'}">À voir</button><button class="btn" data-act="fav" aria-pressed="${!!it.fav}" aria-label="Coup de cœur"><svg viewBox="0 0 24 24"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg></button></div>
+  <h2>Noter</h2><div class="seats" role="group" aria-label="Ma note sur 10">${Array.from({ length: 10 }, (_, i) => `<button data-act="rate" data-v="${i + 1}" class="${i < (it.rating || 0) ? 'on' : ''}" aria-pressed="${it.rating === i + 1}">${i + 1}</button>`).join('')}</div>
+  ${s ? `${it.seasons?.length ? `<h2>Saisons vues</h2><div class="chips">${it.seasons.map(x => `<button data-act="season" data-v="${x.n}" aria-pressed="${!!it.seen?.includes(x.n)}" aria-label="Saison ${x.n}">S${x.n}</button>`).join('')}</div>` : ''}
+  <label for="date">Vu le</label><div class="two"><input class="field" type="date" id="date" max="${today()}" value="${esc(it.date)}"><button class="btn" data-act="today">Aujourd’hui</button></div>
+  <label for="note">Mon avis</label><textarea class="field" id="note" placeholder="Ce que j’en ai pensé">${esc(it.note)}</textarea>` : ''}
+  ${r?.overview ? `<h2>Synopsis</h2><p>${esc(r.overview)}</p>` : ''}
+  <div class="facts">${it.genres?.length ? `<p><span class="soft">Genres</span> ${esc(it.genres.join(', '))}</p>` : ''}${makers.length ? `<p><span class="soft">${it.type === 'tv' ? 'Création' : 'Réalisation'}</span> ${names(makers)}</p>` : ''}${cast.length ? `<p><span class="soft">Avec</span> ${names(cast)}</p>` : ''}</div>
+  ${recs.length ? `<h2>Dans le même esprit</h2><div class="scroller">${recs.map(card).join('')}</div>` : ''}`;
+}
+function minutes(i) { return !i.runtime ? 0 : i.type === 'movie' ? i.runtime : i.runtime * (i.seasons || []).filter(s => i.seen?.includes(s.n)).reduce((n, s) => n + s.c, 0); }
+function stats() {
+  const l = all('seen'), rated = l.filter(i => i.rating), both = rated.filter(i => i.votes), films = l.filter(i => i.type === 'movie').length;
+  let h = '<header class="top"><h1>Bilan</h1></header>';
+  if (l.length) {
+    const hours = Math.round(l.reduce((n, i) => n + minutes(i), 0) / 60), gap = both.length ? mean(both.map(i => i.rating - i.vote)) : 0;
+    h += `<div class="figs"><div class="lead"><span class="big">${hours.toLocaleString('fr-FR')} h</span><br>passées devant l’écran, environ</div><div><span class="big">${films}</span><br>${films > 1 ? 'films vus' : 'film vu'}</div><div><span class="big">${l.length - films}</span><br>${l.length - films > 1 ? 'séries vues' : 'série vue'}</div>
+    ${rated.length ? `<div><span class="big">${dec(mean(rated.map(i => i.rating)))}</span><br>ma moyenne</div>` : ''}${both.length ? `<div><span class="big">${dec(mean(both.map(i => i.vote)))}</span><br>le public, mêmes titres</div>` : ''}</div>`;
+    if (rated.length) {
+      const c = Array.from({ length: 10 }, (_, i) => rated.filter(x => x.rating === i + 1).length), m = Math.max(...c);
+      h += `<h2>Mes notes</h2><div class="hist">${c.map((n, i) => `<div>${n || ''}<i style="height:${n / m * 120}px"></i><span class="soft">${i + 1}</span></div>`).join('')}</div>`;
+    }
+    const bars = (t, pairs) => { const m = Math.max(...pairs.map(p => p[1])); return pairs.length ? `<h2>${t}</h2><div class="bars">${pairs.map(([k, n]) => `<div><span>${esc(k)}</span><i style="width:${n / m * 100}%"></i><span>${n}</span></div>`).join('')}</div>` : ''; };
+    const tally = a => Object.entries(a.reduce((o, k) => (o[k] = (o[k] || 0) + 1, o), {}));
+    h += bars('Genres les plus vus', tally(l.flatMap(i => i.genres || [])).sort((a, b) => b[1] - a[1]).slice(0, 6));
+    h += bars('Vus par année', tally(l.filter(i => i.date).map(i => i.date.slice(0, 4))).sort((a, b) => b[0] - a[0]).slice(0, 8));
+    const off = both.map(i => [i, i.rating - i.vote]).filter(x => Math.abs(x[1]) >= 1.5).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10);
+    if (off.length) h += `<h2>En désaccord avec le public</h2><p class="soft" style="margin-bottom:12px">${Math.abs(gap) < .05 ? 'En moyenne, mes notes collent à celles du public.' : `En moyenne, je note ${dec(Math.abs(gap))} point ${gap > 0 ? 'au-dessus' : 'en dessous'} du public.`}</p><div class="scroller">${off.map(x => card(x[0])).join('')}</div>`;
+  } else h += '<p class="soft">Les chiffres apparaîtront après le premier titre marqué comme vu.</p>';
+  h += `<h2>Sauvegarde</h2><p class="soft" style="margin-bottom:14px">Tout est enregistré uniquement sur ce téléphone. Exporte un fichier de temps en temps pour ne rien perdre.</p><div class="stack"><button class="btn hot" data-act="export">Exporter ma collection</button><button class="btn" data-act="import">Importer une sauvegarde</button><input type="file" id="file" accept=".json,application/json" hidden></div>
+  <h2>Catalogue</h2>${key ? '<p style="margin-bottom:14px">Clé TMDB enregistrée.</p><button class="btn wide" data-act="unkey">Changer de clé</button>' : keyForm()}
+  <p class="soft small" style="margin-top:28px">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
+  view.innerHTML = h;
+}
+
+/* ---------- Sauvegarde ---------- */
+async function exportAll() {
+  const name = `cinematheque-${today()}.json`, file = new File([JSON.stringify({ app: 'cinematheque', version: 1, items }, null, 1)], name, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+const str = v => typeof v === 'string' ? v : '', num = v => Number.isFinite(v) ? v : 0;
+function clean(i) { // n'accepte d'un fichier que des champs bien formés
+  if (!i || !['movie', 'tv'].includes(i.type) || !Number.isInteger(i.tid) || !['seen', 'watch'].includes(i.status)) return null;
+  const o = { id: i.type + '-' + i.tid, type: i.type, tid: i.tid, title: str(i.title) || 'Sans titre', year: str(i.year), poster: /^\/[\w.-]+$/.test(i.poster) ? i.poster : '', vote: num(i.vote), votes: num(i.votes), status: i.status, rating: Math.min(10, Math.max(0, Math.round(num(i.rating)))), date: /^\d{4}-\d\d-\d\d$/.test(i.date) ? i.date : '', note: str(i.note), fav: !!i.fav, added: num(i.added), mod: num(i.mod), runtime: num(i.runtime), full: !!i.full, genres: (Array.isArray(i.genres) ? i.genres : []).filter(str) };
+  if (i.type === 'tv') { o.seasons = (Array.isArray(i.seasons) ? i.seasons : []).map(s => ({ n: num(s?.n), c: num(s?.c) })); o.seen = (Array.isArray(i.seen) ? i.seen : []).filter(Number.isInteger); }
+  return o;
+}
+async function importAll(f) {
+  let data; try { data = JSON.parse(await f.text()); } catch { /* traité dessous */ }
+  if (data?.app !== 'cinematheque' || !data.items) return toast('Ce fichier n’est pas une sauvegarde de l’application');
+  const before = items; let n = 0; items = { ...items };
+  for (const x of Object.values(data.items)) { const i = clean(x); if (i && (!items[i.id] || i.mod > (items[i.id].mod || 0))) { items[i.id] = i; n++; } }
+  if (!save()) { items = before; return; }
+  render(); toast(n ? plural(n, 'titre') + ' importé' + (n > 1 ? 's' : '') : 'Tout était déjà à jour', n ? 'Annuler' : '', () => { items = before; save(); render(); });
+}
+
+/* ---------- Navigation et actions ---------- */
+const route = () => { const h = location.hash.slice(1); return /^(movie|tv)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan'].includes(h) ? h : 'vus'; };
+const pos = {}; let cur = '', tab = 'vus', depth = 0;
+function render() {
+  const r = route();
+  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else detail(r);
+  if (!r.includes('-') || r === 'a-voir') tab = r;
+  document.querySelectorAll('nav a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+}
+history.scrollRestoration = 'manual';
+addEventListener('scroll', () => { pos[cur] = scrollY; }, { passive: true });
+addEventListener('hashchange', () => { const y = pos[route()] || 0, r = route(); cur = ''; depth++; $('#toast').className = ''; render(); scrollTo(0, /^(movie|tv)-/.test(r) ? 0 : y); cur = r; });
+const status = () => route() === 'vus' ? 'seen' : 'watch';
+view.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = route(), v = b.dataset.v, it = items[id];
+  const acts = {
+    type() { prefs.type = v; write('cine.prefs', prefs); b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); fill(status()); },
+    more() { b.disabled = true; run(true).then(() => b.disabled = false); },
+    retry() { id === 'chercher' ? run() : render(); },
+    back() { if (depth) history.back(); else location.hash = tab; },
+    quick() {
+      const q = b.dataset.id, old = items[q];
+      if (old?.status === 'seen') { drop(q); return; }
+      put(q, { status: 'seen' }); b.setAttribute('aria-pressed', true); toast('Ajouté aux titres vus', 'Noter', () => location.hash = q); details(q).catch(() => {});
+    },
+    seen() { it?.status === 'seen' ? drop(id) : (put(id, { status: 'seen' }), render()); },
+    watch() { it?.status === 'watch' ? drop(id) : change(id, { status: 'watch' }); },
+    fav() { put(id, { status: it?.status || 'seen', fav: !it?.fav }); render(); },
+    rate() { const n = +v; put(id, { status: 'seen', rating: it?.rating === n ? 0 : n }); render(); view.querySelector(`[data-act=rate][data-v="${n}"]`)?.focus({ preventScroll: true }); },
+    season() { const n = +v, s = it.seen || []; put(id, { seen: s.includes(n) ? s.filter(x => x !== n) : [...s, n] }); render(); },
+    today() { put(id, { date: today() }); render(); },
+    export: exportAll,
+    import() { $('#file').click(); },
+    unkey() { b.outerHTML = keyForm(); $('#key').focus(); },
+  };
+  acts[b.dataset.act]?.();
+});
+function change(id, c) { const old = items[id]; put(id, c); render(); if (old) toast('Déplacé dans À voir', 'Annuler', () => { items[id] = old; save(); render(); }); }
+let qT;
+view.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'filter') { filter = t.value; fill(status()); }
+  if (t.id === 'q') { query = t.value; clearTimeout(qT); qT = setTimeout(() => run(), 350); }
+  if (t.id === 'note' && items[route()]) put(route(), { note: t.value });
+});
+view.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'sort' || t.id === 'genre') { prefs[t.id] = t.value; write('cine.prefs', prefs); fill(status()); }
+  if (t.id === 'date' && items[route()]) put(route(), { date: t.value });
+  if (t.id === 'file' && t.files[0]) { importAll(t.files[0]); t.value = ''; }
+});
+view.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true); // sans affiche : le titre dessous apparaît
+view.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (e.target.id !== 'keyform') return;
+  const b = e.target.querySelector('button'), old = key; key = $('#key').value.trim(); b.disabled = true;
+  try { await api('configuration'); write('cine.key', key); found = []; render(); toast('Catalogue branché'); complete(); }
+  catch (err) { key = old; b.disabled = false; toast(err.message.startsWith('Clé') ? 'Clé refusée par TMDB. Vérifie le copier-coller.' : err.message); }
+});
+cur = route(); render(); complete();
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
