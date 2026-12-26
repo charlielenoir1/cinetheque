@@ -161,12 +161,13 @@ function library(status) {
   const nowHtml = now.length ? `<header class="top"><h1>En cours</h1><span class="soft">${plural(now.length, 'série')}</span></header>${now.map(i => { const f = follow(i); return `<div class="row now"><a href="#${esc(i.id)}">${poster(i, 'w185')}<div><strong>${esc(i.title)}</strong><span class="soft small">${esc(followText(i))}</span>${bar(i)}</div></a>${f.next ? `<button class="btn hot" data-act="ep" data-id="${esc(i.id)}" aria-label="${esc(i.title)} : ${epName(f.next)} vu">${epName(f.next)} vu</button>` : ''}</div>`; }).join('')}<div class="gap"></div>` : '';
   if (!list.length && now.length) { view.innerHTML = nowHtml + '<header class="top"><h1>À voir</h1></header><p class="soft" style="margin-bottom:16px">Rien au programme pour l’instant.</p><a class="btn" href="#chercher">Chercher un titre</a>'; return; }
   if (!list.length) {
-    view.innerHTML = `<div class="empty">${screenArt}<h1>${seen ? 'La séance commence' : 'Rien au programme'}</h1><p>${seen ? 'Fais défiler les titres connus et garde ceux que tu as déjà vus.' : 'Garde ici les films et séries que tu veux voir plus tard.'}</p><a class="btn hot" href="#${seen ? 'swipe">Trier en glissant les affiches' : 'chercher">Chercher un titre'}</a></div>`;
+    view.innerHTML = `<div class="empty">${screenArt}<h1>${seen ? 'La séance commence' : 'Rien au programme'}</h1><p>${seen ? 'Fais défiler les titres connus et garde ceux que tu as déjà vus.' : 'Garde ici les films et séries que tu veux voir plus tard.'}</p><a class="btn hot" href="#${seen ? 'swipe">Trier en glissant les affiches' : 'chercher">Chercher un titre'}</a>${seen ? '<p class="small"><a href="#bilan">J’ai déjà une sauvegarde</a></p>' : ''}</div>`;
     return;
   }
   const genres = [...new Set(list.flatMap(i => i.genres || []))].sort((a, b) => a.localeCompare(b, 'fr'));
   const g = genres.includes(prefs.genre) ? prefs.genre : '';
-  view.innerHTML = `${nowHtml}<header class="top"><h1>${seen ? 'Déjà vus' : 'À voir'}</h1><span class="soft" id="count"></span></header>
+  const remind = seen && needSave() ? `<div class="remind"><p><strong>Pense à sauvegarder</strong><br>${savedText()}</p><div class="two"><button class="btn hot" data-act="export">Sauvegarder</button><button class="btn" data-act="snooze">Plus tard</button></div></div>` : '';
+  view.innerHTML = `${remind}${nowHtml}<header class="top"><h1>${seen ? 'Déjà vus' : 'À voir'}</h1><span class="soft" id="count"></span></header>
   <div class="tools"><input class="field" id="filter" type="search" placeholder="Filtrer par titre" aria-label="Filtrer par titre" value="${esc(filter)}">${segs()}
   <div class="two"><select class="field" id="sort" aria-label="Trier par">${Object.entries(sorts).map(([k, [l]]) => `<option value="${k}"${k === prefs.sort ? ' selected' : ''}>${l}</option>`).join('')}</select>
   <select class="field" id="genre" aria-label="Genre"><option value="">Tous les genres</option>${genres.map(x => `<option${x === g ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div></div><div id="list"></div>`;
@@ -260,7 +261,7 @@ function stats() {
     if (off.length) h += `<h2>En désaccord avec le public</h2><p class="soft" style="margin-bottom:12px">${Math.abs(gap) < .05 ? 'En moyenne, mes notes collent à celles du public.' : `En moyenne, je note ${dec(Math.abs(gap))} point ${gap > 0 ? 'au-dessus' : 'en dessous'} du public.`}</p><div class="scroller">${off.map(x => card(x[0])).join('')}</div>`;
   } else h += '<p class="soft">Les chiffres apparaîtront après le premier titre marqué comme vu.</p>';
   h += `<h2>Thème</h2><div class="themes" role="group" aria-label="Thème">${themes.map(([id, l, b, i, c]) => `<button data-act="theme" data-v="${id}" aria-pressed="${id === theme}" style="--b:${b};--i:${i};--h:${c}">${l}</button>`).join('')}</div>`;
-  h += `<h2>Sauvegarde</h2><p class="soft" style="margin-bottom:14px">Tout est enregistré uniquement sur ce téléphone. Exporte un fichier de temps en temps pour ne rien perdre.</p><div class="stack"><button class="btn hot" data-act="export">Exporter ma collection</button><button class="btn" data-act="import">Importer une sauvegarde</button><input type="file" id="file" accept=".json,application/json" hidden></div>
+  h += `<h2>Sauvegarde</h2><p class="soft" style="margin-bottom:14px">Ta collection, tes notes et tes réglages n’existent que sur ce téléphone. Le fichier contient tout, sauf ta clé TMDB.</p><p style="margin-bottom:14px">${savedText()}</p><div class="stack"><button class="btn hot" data-act="export">Sauvegarder maintenant</button><button class="btn" data-act="import">Importer une sauvegarde</button><input type="file" id="file" accept=".json,application/json" hidden></div>
   <h2>Mon prénom</h2><input class="field" id="myname" aria-label="Mon prénom" maxlength="24" autocomplete="given-name" value="${esc(name)}">
   <h2>Catalogue</h2>${key ? '<p style="margin-bottom:14px">Clé TMDB enregistrée.</p><button class="btn wide" data-act="unkey">Changer de clé</button>' : keyForm()}
   <p class="soft small" style="margin-top:28px">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
@@ -557,13 +558,41 @@ function drawPick() {
 }
 
 /* ---------- Sauvegarde ---------- */
+// Le fichier contient la collection et les réglages, jamais la clé TMDB.
+const settings = () => ({ name, theme: read('cine.theme', ''), plats, skip: [...skipped], nope: [...nope], deck: reached });
+let savedAt = +read('cine.saved', 0) || 0;
+const markSaved = t => { savedAt = t; write('cine.saved', t); if (['vus', 'bilan'].includes(route())) { const y = scrollY; render(); scrollTo(0, y); } };
+const unsaved = () => Object.values(items).filter(i => (i.mod || i.added || 0) > savedAt).length;
+function needSave() { // plus d'un mois, ou jamais fait avec 20 titres ou une semaine d'usage
+  const l = Object.values(items), days = t => (Date.now() - t) / 864e5;
+  if (l.length < 5 || !unsaved() || Date.now() < read('cine.snooze', 0)) return false;
+  return savedAt ? days(savedAt) > 30 : l.length >= 20 || days(Math.min(...l.map(i => i.added || Date.now()))) > 7;
+}
+const savedText = () => savedAt ? `Dernière sauvegarde le ${new Date(savedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}. ${unsaved() ? plural(unsaved(), 'titre') + ' ajouté' + (unsaved() > 1 ? 's' : '') + ' ou modifié' + (unsaved() > 1 ? 's' : '') + ' depuis.' : 'Tout est à jour.'}` : 'Aucune sauvegarde pour l’instant.';
+function mergeSettings(s) { // complète les réglages de ce téléphone sans remplacer ceux déjà choisis
+  if (!s || typeof s !== 'object') return false;
+  const before = JSON.stringify(settings()), ids = l => (Array.isArray(l) ? l : []).filter(x => /^(movie|tv)-\d+$/.test(x));
+  if (!name && typeof s.name === 'string') { name = s.name.trim().slice(0, 24); write('cine.name', name); }
+  if (!read('cine.theme', '') && themes.some(t => t[0] === s.theme)) { setTheme(s.theme); write('cine.theme', s.theme); }
+  if (!plats.length && Array.isArray(s.plats)) { plats = s.plats.filter(x => Number.isInteger(x?.id) && typeof x.name === 'string').map(x => ({ id: x.id, name: x.name })); write('cine.plats', plats); }
+  skipped = new Set([...skipped, ...ids(s.skip)]); write('cine.skip', [...skipped]);
+  nope = new Set([...nope, ...ids(s.nope)]); write('cine.nope', [...nope]);
+  reached = { ...Object.fromEntries(Object.entries(s.deck || {}).filter(([, v]) => Number.isInteger(v) && v > 0 && v <= 500)), ...reached }; write('cine.deck', reached);
+  deck = []; deckPage = 0; deckEnd = false; past = []; deckSeq++; loading = false;
+  return JSON.stringify(settings()) !== before;
+}
+function putSettings(s) { // retour exact à un état précédent
+  name = s.name; plats = s.plats; skipped = new Set(s.skip); nope = new Set(s.nope); reached = s.deck; setTheme(s.theme); deck = []; deckPage = 0; deckSeq++; loading = false;
+  for (const [k, v] of Object.entries({ name, theme: s.theme, plats, skip: s.skip, nope: s.nope, deck: reached })) write('cine.' + k, v);
+}
 async function exportAll() {
-  const name = `cinematheque-${today()}.json`, file = new File([JSON.stringify({ app: 'cinematheque', version: 1, items }, null, 1)], name, { type: 'application/json' });
+  const at = Date.now(), fname = `cinematheque-${today()}.json`, file = new File([JSON.stringify({ app: 'cinematheque', version: 2, date: at, items, settings: settings() }, null, 1)], fname, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file] }); markSaved(at); toast('Sauvegarde créée'); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: fname });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  markSaved(at); toast('Sauvegarde créée');
 }
 const str = v => typeof v === 'string' ? v : '', num = v => Number.isFinite(v) ? v : 0;
 function clean(i) { // n'accepte d'un fichier que des champs bien formés
@@ -575,10 +604,13 @@ function clean(i) { // n'accepte d'un fichier que des champs bien formés
 async function importAll(f) {
   let data; try { data = JSON.parse(await f.text()); } catch { /* traité dessous */ }
   if (data?.app !== 'cinematheque' || !data.items) return toast('Ce fichier n’est pas une sauvegarde de l’application');
-  const before = items; let n = 0; items = { ...items };
+  const before = items, had = settings(), hadSaved = savedAt; let n = 0; items = { ...items };
   for (const x of Object.values(data.items)) { const i = clean(x); if (i && (!items[i.id] || i.mod > (items[i.id].mod || 0))) { items[i.id] = i; n++; } }
   if (!save()) { items = before; return; }
-  render(); toast(n ? plural(n, 'titre') + ' importé' + (n > 1 ? 's' : '') : 'Tout était déjà à jour', n ? 'Annuler' : '', () => { items = before; save(); render(); });
+  const more = mergeSettings(data.settings);
+  if (Number.isFinite(data.date) && data.date > savedAt && data.date <= Date.now()) { savedAt = data.date; write('cine.saved', savedAt); }
+  render();
+  toast(n ? plural(n, 'titre') + ' importé' + (n > 1 ? 's' : '') + (more ? ', réglages compris' : '') : more ? 'Réglages restaurés' : 'Tout était déjà à jour', n || more ? 'Annuler' : '', () => { items = before; save(); putSettings(had); savedAt = hadSaved; write('cine.saved', savedAt); render(); });
 }
 
 /* ---------- Navigation et actions ---------- */
@@ -627,6 +659,7 @@ view.addEventListener('click', e => {
     fynew() { forYouPage(true); scrollTo(0, 0); },
     fywatch() { const q = b.dataset.id; put(q, { status: 'watch' }); details(q).catch(() => {}); render(); toast('Ajouté à À voir', 'Annuler', () => { delete items[q]; save(); render(); }); },
     fyno() { const q = b.dataset.id, keep = () => write('cine.nope', [...nope]); nope.add(q); keep(); render(); toast('Ce titre ne sera plus proposé', 'Annuler', () => { nope.delete(q); keep(); render(); }); },
+    snooze() { write('cine.snooze', Date.now() + 7 * 864e5); render(); toast('Rappel dans une semaine'); },
     theme() { setTheme(v); write('cine.theme', theme); b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
     export: exportAll,
     import() { $('#file').click(); },

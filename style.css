@@ -141,3 +141,4 @@ header.top>.soft{white-space:nowrap;flex:none}
 .prog{display:block;height:6px;border-radius:9px;background:var(--seat2);overflow:hidden;margin:9px 0}.prog i{display:block;height:100%;background:var(--hot);border-radius:9px}
 .prog+.btn{margin-top:8px}.row.now .btn{padding:0 13px;font-size:15px;white-space:nowrap}.gap{height:34px}
 .row.fy{align-items:start;padding:12px 0}.row.fy .btn{padding:0 14px;font-size:15px;min-height:44px}.why{display:block;font-size:14px;line-height:1.35;margin-top:5px}
+.remind{background:var(--seat);border-radius:24px;padding:16px 18px;margin-bottom:22px}.remind .two{margin-top:12px}
