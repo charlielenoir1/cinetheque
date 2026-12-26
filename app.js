@@ -101,7 +101,7 @@ const all = status => Object.values(items).filter(i => i.status === status);
 function library(status) {
   const list = all(status), seen = status === 'seen';
   if (!list.length) {
-    view.innerHTML = `<div class="empty">${screenArt}<h1>${seen ? 'La séance commence' : 'Rien au programme'}</h1><p>${seen ? 'Cherche un film ou une série déjà vu, puis donne-lui une note sur 10.' : 'Garde ici les films et séries que tu veux voir plus tard.'}</p><a class="btn hot" href="#chercher">Chercher un titre</a></div>`;
+    view.innerHTML = `<div class="empty">${screenArt}<h1>${seen ? 'La séance commence' : 'Rien au programme'}</h1><p>${seen ? 'Fais défiler les titres connus et garde ceux que tu as déjà vus.' : 'Garde ici les films et séries que tu veux voir plus tard.'}</p><a class="btn hot" href="#${seen ? 'swipe">Trier en glissant les affiches' : 'chercher">Chercher un titre'}</a></div>`;
     return;
   }
   const genres = [...new Set(list.flatMap(i => i.genres || []))].sort((a, b) => a.localeCompare(b, 'fr'));
@@ -120,7 +120,7 @@ function fill(status, g = $('#genre').value) {
 const keyForm = () => `<form id="keyform"><label for="key">Clé API TMDB</label><input class="field" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Colle ta clé ici"><p class="soft small" style="margin:8px 0 14px">Gratuite : crée un compte sur <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a>, puis Paramètres, API. Elle reste sur ce téléphone.</p><button class="btn hot wide">Enregistrer la clé</button></form>`;
 function search() {
   if (!key) { view.innerHTML = `<div class="empty">${screenArt}<h1>Branche le catalogue</h1><p>Les affiches et les notes du public viennent de TMDB. Il faut une clé, une seule fois.</p></div>${keyForm()}`; return; }
-  view.innerHTML = `<header class="top"><h1>Chercher</h1></header><div class="tools"><input class="field" id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Titre d’un film ou d’une série" aria-label="Titre d’un film ou d’une série" value="${esc(query)}"></div><div id="list"></div>`;
+  view.innerHTML = `<header class="top"><h1>Chercher</h1></header><div class="tools"><input class="field" id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Titre d’un film ou d’une série" aria-label="Titre d’un film ou d’une série" value="${esc(query)}"><a class="btn hot wide" href="#swipe">Trier en glissant les affiches</a></div><div id="list"></div>`;
   if (found.length) results(); else run();
 }
 function results() {
@@ -203,6 +203,115 @@ function stats() {
   view.innerHTML = h;
 }
 
+/* ---------- Tri par glissement ---------- */
+// Titres les plus connus d'abord. Les titres passés et la page atteinte sont mémorisés.
+let skipped = new Set(read('cine.skip', [])), reached = read('cine.deck', {}), deck = [], deckPage = 0, deckEnd = false, deckSeq = 0, past = [], tally = 0, loading = false;
+const deckKey = () => [prefs.dtype || '', prefs.decade || '', prefs.country || ''].join('|');
+const fresh = i => !items[i.id] && !skipped.has(i.id);
+function swipe() {
+  if (!key) { search(); return; }
+  const opt = (l, cur) => l.map(([v, t]) => `<option value="${v}"${v === (cur || '') ? ' selected' : ''}>${t}</option>`).join('');
+  view.innerHTML = `<header class="top"><h1>Déjà vu ?</h1><span class="soft" id="tally"></span></header>
+  <div class="tools"><div class="three"><select class="field" id="dtype" aria-label="Type">${opt([['', 'Tout'], ['movie', 'Films'], ['tv', 'Séries']], prefs.dtype)}</select>
+  <select class="field" id="decade" aria-label="Époque">${opt([['', 'Époque'], ...[2020, 2010, 2000, 1990, 1980, 1970].map(d => [String(d), 'Années ' + d]), ['old', 'Avant 1970']], prefs.decade)}</select>
+  <select class="field" id="country" aria-label="Pays">${opt([['', 'Pays'], ['FR', 'France'], ['US', 'États-Unis'], ['GB', 'Royaume-Uni'], ['JP', 'Japon'], ['KR', 'Corée']], prefs.country)}</select></div></div>
+  <div id="deck"></div>`;
+  if (!deckPage) startDeck(); else drawDeck();
+}
+function startDeck() { deckSeq++; loading = false; deck = []; deckEnd = false; deckPage = Math.max(0, (reached[deckKey()] || 1) - 1); drawDeck(); }
+async function loadDeck() {
+  if (loading || deckEnd) return;
+  loading = true;
+  const me = deckSeq, d = prefs.decade, types = prefs.dtype ? [prefs.dtype] : ['movie', 'tv'];
+  try {
+    for (let n = 0; n < 8 && !deckEnd && deck.filter(fresh).length < 8; n++) {
+      const pg = deckPage + 1;
+      const rs = await Promise.all(types.map(t => {
+        const f = t === 'tv' ? 'first_air_date' : 'primary_release_date', q = { sort_by: 'vote_count.desc', include_adult: 'false', page: pg };
+        if (d === 'old') q[f + '.lte'] = '1969-12-31'; else if (d) { q[f + '.gte'] = d + '-01-01'; q[f + '.lte'] = +d + 9 + '-12-31'; }
+        if (prefs.country) q.with_origin_country = prefs.country;
+        return api('discover/' + t, q);
+      }));
+      if (me !== deckSeq) return;
+      const lists = rs.map((r, i) => r.results.map(x => ({ ...brief(x, types[i]), pg }))), have = new Set(deck.map(i => i.id));
+      for (let i = 0; i < 20; i++) for (const l of lists) if (l[i] && !have.has(l[i].id)) deck.push(l[i]);
+      deckPage = pg; deckEnd = rs.every(r => pg >= Math.min(r.total_pages, 500));
+    }
+    loading = false; drawDeck();
+  } catch (e) {
+    if (me !== deckSeq) return;
+    loading = false;
+    if (route() === 'swipe' && !deck.some(fresh)) $('#deck').innerHTML = `<p class="soft">${esc(e.message)}</p><br><button class="btn" data-act="retry">Réessayer</button>`;
+  }
+}
+function drawDeck() {
+  const box = $('#deck'); if (!box || route() !== 'swipe') return;
+  deck = deck.filter(fresh);
+  $('#tally').textContent = tally ? plural(tally, 'ajout') : '';
+  const undo = `<button class="btn" data-act="undo" ${past.length ? '' : 'disabled'} aria-label="Annuler le dernier geste"><svg viewBox="0 0 24 24"><path d="M8 5 3 10l5 5M3 10h11a6 6 0 0 1 0 12h-3"/></svg></button>`;
+  const it = deck[0], next = deck[1];
+  if (it) {
+    if (box.dataset.id !== it.id || !box.querySelector('.swipe')) {
+      box.innerHTML = `<div class="pile">${next ? `<div class="under">${poster(next, 'w500')}</div>` : ''}<div class="swipe" tabindex="0" role="group" aria-label="${esc(it.title)}">${poster(it, 'w500')}<span class="tag yes">Déjà vu</span><span class="tag no">Pas vu</span><span class="tag later">À voir</span></div></div>
+      <p class="cap"><strong>${esc(it.title)}</strong><span class="soft small">${kind(it.type)}${it.year ? ', ' + esc(it.year) : ''}, public ${pub(it)}</span></p>
+      <div class="pick">${undo}<button class="btn" data-act="swno">Pas vu</button><button class="btn" data-act="swlater">À voir</button><button class="btn hot" data-act="swyes">Déjà vu</button></div>
+      <p class="soft small rate">Vu, et je note directement :</p><div class="seats" role="group" aria-label="Déjà vu, avec ma note sur 10">${Array.from({ length: 10 }, (_, i) => `<button data-act="swrate" data-v="${i + 1}">${i + 1}</button>`).join('')}</div>`;
+      box.dataset.id = it.id; drag(box.querySelector('.swipe'));
+    }
+    if (deck.length < 6) loadDeck();
+  } else {
+    box.dataset.id = '';
+    if (!deckEnd) { box.innerHTML = '<p class="soft">Chargement…</p>'; loadDeck(); }
+    else box.innerHTML = `<h2 style="margin-top:0">Tout est trié</h2><p class="soft" style="margin-bottom:16px">Change d’époque ou de pays pour voir d’autres titres.</p><div class="stack"><button class="btn" data-act="reskip">Revoir les titres « pas vu »</button><button class="btn" data-act="undo" ${past.length ? '' : 'disabled'}>Annuler le dernier geste</button></div>`;
+  }
+}
+function decide(dir, rating = 0) {
+  const it = deck[0], el = $('.swipe'); if (!it || !el) return;
+  past.push({ it, dir }); if (past.length > 50) past.shift();
+  if (dir === 'no') { skipped.add(it.id); write('cine.skip', [...skipped]); }
+  else { put(it.id, { status: dir === 'yes' ? 'seen' : 'watch', rating }); tally++; details(it.id).catch(() => {}); }
+  reached[deckKey()] = it.pg; write('cine.deck', reached);
+  if (!matchMedia('(prefers-reduced-motion:reduce)').matches) { // la carte s'envole pendant que la suivante est déjà active
+    const g = document.createElement('div');
+    g.className = 'ghost'; g.append(...el.cloneNode(true).childNodes);
+    g.style.cssText = `left:${el.parentNode.getBoundingClientRect().left}px;top:${el.parentNode.getBoundingClientRect().top}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px;transform:${el.style.transform || 'none'}`;
+    document.body.append(g);
+    requestAnimationFrame(() => requestAnimationFrame(() => { g.style.transform = dir === 'later' ? 'translateY(-110vh)' : `translateX(${dir === 'yes' ? 120 : -120}vw) rotate(${dir === 'yes' ? 18 : -18}deg)`; g.style.opacity = 0; }));
+    setTimeout(() => g.remove(), 320);
+  }
+  drawDeck();
+}
+function undoSwipe() {
+  const p = past.pop(); if (!p) return;
+  if (p.dir === 'no') { skipped.delete(p.it.id); write('cine.skip', [...skipped]); }
+  else { delete items[p.it.id]; save(); tally = Math.max(0, tally - 1); }
+  deck = [p.it, ...deck.filter(i => i.id !== p.it.id)]; drawDeck();
+}
+function drag(el) {
+  let x0, y0, t0, on = false, dx = 0, dy = 0;
+  const tags = { yes: el.querySelector('.yes'), no: el.querySelector('.no'), later: el.querySelector('.later') };
+  const dirOf = m => dy < -m && -dy > Math.abs(dx) ? 'later' : dx > m ? 'yes' : dx < -m ? 'no' : '';
+  const reset = () => { on = false; el.style.transition = 'transform .2s'; el.style.transform = ''; for (const k in tags) tags[k].style.opacity = 0; };
+  el.addEventListener('pointerdown', e => { if (!e.isPrimary || e.button) return; on = true; dx = dy = 0; x0 = e.clientX; y0 = e.clientY; t0 = e.timeStamp; el.setPointerCapture(e.pointerId); el.style.transition = 'none'; });
+  el.addEventListener('pointermove', e => {
+    if (!on || !e.isPrimary) return;
+    dx = e.clientX - x0; dy = e.clientY - y0;
+    el.style.transform = `translate(${dx}px,${Math.min(dy, 30)}px) rotate(${dx / 18}deg)`;
+    const d = dirOf(12); for (const k in tags) tags[k].style.opacity = k === d ? Math.min(1, Math.max(Math.abs(dx), -dy) / 90) : 0;
+  });
+  el.addEventListener('pointerup', e => {
+    if (!on || !e.isPrimary) return;
+    const quick = e.timeStamp - t0 < 250, d = dirOf(quick ? 45 : 90);
+    if (d) { on = false; decide(d); } else { const tap = quick && Math.hypot(dx, dy) < 8; reset(); if (tap) location.hash = deck[0].id; }
+  });
+  el.addEventListener('pointercancel', reset);
+}
+addEventListener('keydown', e => {
+  if (route() !== 'swipe' || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  const d = { ArrowRight: 'yes', ArrowLeft: 'no', ArrowUp: 'later' }[e.key];
+  if (d) { e.preventDefault(); decide(d); $('.swipe')?.focus({ preventScroll: true }); }
+});
+
 /* ---------- Sauvegarde ---------- */
 async function exportAll() {
   const name = `cinematheque-${today()}.json`, file = new File([JSON.stringify({ app: 'cinematheque', version: 1, items }, null, 1)], name, { type: 'application/json' });
@@ -229,12 +338,12 @@ async function importAll(f) {
 }
 
 /* ---------- Navigation et actions ---------- */
-const route = () => { const h = location.hash.slice(1); return /^(movie|tv)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan'].includes(h) ? h : 'vus'; };
+const route = () => { const h = location.hash.slice(1); return /^(movie|tv)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe'].includes(h) ? h : 'vus'; };
 const pos = {}; let cur = '', tab = 'vus', depth = 0;
 function render() {
   const r = route();
-  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else detail(r);
-  if (!r.includes('-') || r === 'a-voir') tab = r;
+  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else detail(r);
+  if (r === 'swipe') tab = 'chercher'; else if (!r.includes('-') || r === 'a-voir') tab = r;
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 history.scrollRestoration = 'manual';
@@ -260,6 +369,8 @@ view.addEventListener('click', e => {
     rate() { const n = +v; put(id, { status: 'seen', rating: it?.rating === n ? 0 : n }); render(); view.querySelector(`[data-act=rate][data-v="${n}"]`)?.focus({ preventScroll: true }); },
     season() { const n = +v, s = it.seen || []; put(id, { seen: s.includes(n) ? s.filter(x => x !== n) : [...s, n] }); render(); },
     today() { put(id, { date: today() }); render(); },
+    swyes() { decide('yes'); }, swno() { decide('no'); }, swlater() { decide('later'); }, swrate() { decide('yes', +v); }, undo: undoSwipe,
+    reskip() { skipped = new Set(); reached = {}; past = []; write('cine.skip', []); write('cine.deck', {}); startDeck(); },
     export: exportAll,
     import() { $('#file').click(); },
     unkey() { b.outerHTML = keyForm(); $('#key').focus(); },
@@ -277,6 +388,7 @@ view.addEventListener('input', e => {
 view.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'sort' || t.id === 'genre') { prefs[t.id] = t.value; write('cine.prefs', prefs); fill(status()); }
+  if (['dtype', 'decade', 'country'].includes(t.id)) { prefs[t.id] = t.value; write('cine.prefs', prefs); startDeck(); }
   if (t.id === 'date' && items[route()]) put(route(), { date: t.value });
   if (t.id === 'file' && t.files[0]) { importAll(t.files[0]); t.value = ''; }
 });
