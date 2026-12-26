@@ -67,7 +67,7 @@ async function details(id) {
   const it = brief(r, type);
   it.full = true;
   it.genres = (r.genres || []).map(g => g.name);
-  if (type === 'movie') it.runtime = r.runtime || 0;
+  if (type === 'movie') { it.runtime = r.runtime || 0; it.coll = r.belongs_to_collection ? { id: r.belongs_to_collection.id, name: r.belongs_to_collection.name || '' } : null; }
   else {
     it.runtime = r.episode_run_time?.[0] || r.last_episode_to_air?.runtime || 0;
     it.seasons = (r.seasons || []).filter(s => s.season_number > 0 && s.air_date && s.air_date <= today()).map(s => ({ n: s.season_number, c: s.episode_count || 0 })).sort((a, b) => a.n - b.n);
@@ -247,8 +247,8 @@ function sheet(id) {
   <div class="acts${it.type === 'tv' ? ' four' : ''}"><button class="btn" data-act="seen" aria-pressed="${s}">Déjà vu</button>${it.type === 'tv' ? `<button class="btn" data-act="now" aria-pressed="${now}">En cours</button>` : ''}<button class="btn" data-act="watch" aria-pressed="${it.status === 'watch'}">À voir</button><button class="btn" data-act="fav" aria-pressed="${!!it.fav}" aria-label="Coup de cœur"><svg viewBox="0 0 24 24"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg></button></div>
   ${trailerBtn(it)}
   ${now ? `<h2>Où j’en suis</h2><p class="soft">${esc(followText(it))}</p>${bar(it)}${f.next ? `<button class="btn hot wide" data-act="ep" data-id="${esc(id)}">${epName(f.next)} vu</button>` : ''}${f.l.length ? `<div class="two" style="margin-top:10px"><select class="field" id="atS" aria-label="Saison">${f.l.map(x => `<option value="${x.n}"${x.n === f.at.s ? ' selected' : ''}>Saison ${x.n}</option>`).join('')}</select><select class="field" id="atE" aria-label="Dernier épisode vu">${Array.from({ length: (f.l.find(x => x.n === f.at.s)?.c || 0) + 1 }, (_, i) => `<option value="${i}"${i === f.at.e ? ' selected' : ''}>${i ? 'Épisode ' + i + ' vu' : 'Pas commencée'}</option>`).join('')}</select></div>` : ''}` : ''}
-  <h2>Noter</h2><div class="seats" role="group" aria-label="Ma note sur 10">${Array.from({ length: 10 }, (_, i) => `<button data-act="rate" data-v="${i + 1}" class="${i < (it.rating || 0) ? 'on' : ''}" aria-pressed="${it.rating === i + 1}">${i + 1}</button>`).join('')}</div>
-  ${s ? `${it.seasons?.length ? `<h2>Saisons vues</h2><div class="chips">${it.seasons.map(x => `<button data-act="season" data-v="${x.n}" aria-pressed="${!!it.seen?.includes(x.n)}" aria-label="Saison ${x.n}">S${x.n}</button>`).join('')}</div>` : ''}
+  <h2>Noter</h2><div class="seats" role="group" aria-label="Ma note sur 10">${Array.from({ length: 10 }, (_, i) => `<button data-act="rate" data-v="${i + 1}" class="${i < (it.rating || 0) ? 'on' : ''}" aria-pressed="${it.rating === i + 1}">${i + 1}</button>`).join('')}</div>${groupBtn(it) ? `<div style="margin-top:12px">${groupBtn(it)}</div>` : ''}
+  ${s ? `${it.seasons?.length ? `<h2>Saisons vues</h2><div class="chips">${it.seasons.map(x => `<button data-act="season" data-v="${x.n}" aria-pressed="${!!it.seen?.includes(x.n)}" aria-label="Saison ${x.n}${it.seen?.includes(x.n) && it.sr?.[x.n] ? ', note ' + it.sr[x.n] : ''}">S${x.n}${it.seen?.includes(x.n) && it.sr?.[x.n] ? `<span class="snote">${it.sr[x.n]}</span>` : ''}</button>`).join('')}</div>` : ''}
   <label for="date">Vu le</label><div class="two"><input class="field" type="date" id="date" max="${today()}" value="${esc(it.date)}"><button class="btn" data-act="today">Aujourd’hui</button></div>` : ''}
   ${s || now ? `<label for="note">Mon avis</label><textarea class="field" id="note" placeholder="Ce que j’en ai pensé">${esc(it.note)}</textarea>` : ''}
   ${r?.overview ? `<h2>Synopsis</h2><p>${esc(r.overview)}</p>` : ''}
@@ -323,10 +323,13 @@ async function loadDeck() {
     if (route() === 'swipe' && !deck.some(fresh)) $('#deck').innerHTML = `<p class="soft">${esc(e.message)}</p><br><button class="btn" data-act="retry">Réessayer</button>`;
   }
 }
+const asked = new Set(); // fiches déjà demandées pour les cartes du dessus
+function groupSlot() { const g = $('#grp'), it = deck[0] && known.get(deck[0].id); if (g && it) g.innerHTML = groupBtn(it); }
 function drawDeck() {
   const box = $('#deck'); if (!box || route() !== 'swipe') return;
   deck = deck.filter(fresh);
   $('#tally').textContent = tally ? plural(tally, 'ajout') : '';
+  for (const c of deck.slice(0, 2)) if (!known.get(c.id)?.full && !asked.has(c.id)) { asked.add(c.id); details(c.id).then(() => { if (deck[0]?.id === c.id) groupSlot(); }, () => asked.delete(c.id)); }
   const undo = `<button class="btn" data-act="undo" ${past.length ? '' : 'disabled'} aria-label="Annuler le dernier geste"><svg viewBox="0 0 24 24"><path d="M8 5 3 10l5 5M3 10h11a6 6 0 0 1 0 12h-3"/></svg></button>`;
   const it = deck[0], next = deck[1];
   if (it) {
@@ -334,7 +337,8 @@ function drawDeck() {
       box.innerHTML = `<div class="pile">${next ? `<div class="under">${poster(next, 'w500')}</div>` : ''}<div class="swipe" tabindex="0" role="group" aria-label="${esc(it.title)}">${poster(it, 'w500')}<span class="tag yes">Déjà vu</span><span class="tag no">Pas vu</span><span class="tag later">À voir</span></div></div>
       <p class="cap"><strong>${esc(it.title)}</strong><span class="soft small">${kind(it.type)}${it.year ? ', ' + esc(it.year) : ''}, public ${pub(it)}</span></p>
       <div class="pick">${undo}<button class="btn" data-act="swno">Pas vu</button><button class="btn" data-act="swlater">À voir</button><button class="btn hot" data-act="swyes">Déjà vu</button></div>
-      <p class="soft small rate">Vu, et je note directement :</p><div class="seats" role="group" aria-label="Déjà vu, avec ma note sur 10">${Array.from({ length: 10 }, (_, i) => `<button data-act="swrate" data-v="${i + 1}">${i + 1}</button>`).join('')}</div>`;
+      <p class="soft small rate">${it.type === 'tv' ? 'Vue, et je note toute la série :' : 'Vu, et je note directement :'}</p><div class="seats" role="group" aria-label="Déjà vu, avec ma note sur 10">${Array.from({ length: 10 }, (_, i) => `<button data-act="swrate" data-v="${i + 1}">${i + 1}</button>`).join('')}</div><div id="grp"></div>`;
+      groupSlot();
       box.dataset.id = it.id; drag(box.querySelector('.swipe'));
     }
     if (deck.length < 6) loadDeck();
@@ -348,7 +352,7 @@ function decide(dir, rating = 0) {
   const it = deck[0], el = $('.swipe'); if (!it || !el) return;
   past.push({ it, dir }); if (past.length > 50) past.shift();
   if (dir === 'no') { skipped.add(it.id); write('cine.skip', [...skipped]); }
-  else { put(it.id, { status: dir === 'yes' ? 'seen' : 'watch', rating }); tally++; details(it.id).catch(() => {}); }
+  else { put(it.id, { status: dir === 'yes' ? 'seen' : 'watch', rating }); tally++; if (!known.get(it.id)?.full) details(it.id).catch(() => {}); }
   reached[deckKey()] = it.pg; write('cine.deck', reached);
   if (!matchMedia('(prefers-reduced-motion:reduce)').matches) { // la carte s'envole pendant que la suivante est déjà active
     const g = document.createElement('div');
@@ -363,6 +367,7 @@ function decide(dir, rating = 0) {
 function undoSwipe() {
   const p = past.pop(); if (!p) return;
   if (p.dir === 'no') { skipped.delete(p.it.id); write('cine.skip', [...skipped]); }
+  else if (p.dir === 'group') { restore(p.before); tally = Math.max(0, tally - p.n); const ids = new Set(p.pile.map(i => i.id)); deck = [...p.pile, ...deck.filter(i => !ids.has(i.id))]; }
   else { delete items[p.it.id]; save(); tally = Math.max(0, tally - 1); }
   deck = [p.it, ...deck.filter(i => i.id !== p.it.id)]; drawDeck();
 }
@@ -386,7 +391,7 @@ function drag(el) {
   el.addEventListener('pointercancel', reset);
 }
 addEventListener('keydown', e => {
-  if (route() !== 'swipe' || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (route() !== 'swipe' || $('#group') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   const d = { ArrowRight: 'yes', ArrowLeft: 'no', ArrowUp: 'later' }[e.key];
   if (d) { e.preventDefault(); decide(d); $('.swipe')?.focus({ preventScroll: true }); }
 });
@@ -585,6 +590,78 @@ function drawPick() {
   if (!streams.has(it.id)) details(it.id).then(({ it: d, r }) => { d.overview = r.overview || ''; if (route() === 'ce-soir' && pool?.[0]?.id === it.id && step === questions.length) drawPick(); }).catch(() => {});
 }
 
+/* ---------- Saisons et sagas : tout noter ou choisir ---------- */
+// sr : note par saison. La note de la série devient la moyenne arrondie de ses saisons notées.
+const groupBtn = it => (it.type === 'tv' ? it.seasons?.length > 1 : it.coll) ? `<button class="btn wide" data-act="group" data-id="${esc(it.id)}">${it.type === 'tv' ? 'Saisons' : 'Saga'} : tout noter ou choisir</button>` : '';
+function restore(before) { for (const [id, old] of Object.entries(before)) { if (old) items[id] = old; else delete items[id]; } save(); }
+function closeGroup() {
+  const g = $('#group'); if (!g) return;
+  g.remove(); [view, $('#tabs')].forEach(e => e.inert = false); document.documentElement.classList.remove('locked');
+  view.querySelector('[data-act=group]')?.focus({ preventScroll: true });
+}
+async function openGroup(id) {
+  const it = items[id] || known.get(id), tv = it.type === 'tv', g = document.createElement('div');
+  closeGroup();
+  g.id = 'group'; g.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-labelledby="gt"><header class="top"><h2 id="gt" tabindex="-1">${esc(tv ? it.title : it.coll.name)}</h2><button class="btn" data-g="close">Fermer</button></header><div id="gbody"><p class="soft">Chargement…</p></div></div>`;
+  document.body.append(g); [view, $('#tabs')].forEach(e => e.inert = true); document.documentElement.classList.add('locked'); $('#gt').focus();
+  let rows;
+  const value = i => i?.status === 'seen' ? i.rating || 0 : '';
+  if (tv) rows = it.seasons.map(s => ({ k: s.n, name: 'Saison ' + s.n, sub: plural(s.c, 'épisode'), v: items[id] && items[id].status !== 'watch' && it.seen?.includes(s.n) ? it.sr?.[s.n] || 0 : '' }));
+  const load = async () => {
+    try {
+      const c = await api('collection/' + it.coll.id);
+      rows = (c.parts || []).filter(x => x.release_date && x.release_date <= today()).sort((a, b) => a.release_date.localeCompare(b.release_date)).map(x => { const m = brief(x, 'movie'); return { k: m.id, name: m.title, sub: `${m.year}, public ${pub(m)}`, poster: m, v: value(items[m.id]) }; });
+      if (g.isConnected) draw();
+    } catch (e) { if (g.isConnected) $('#gbody').innerHTML = `<p class="soft">${esc(e.message)}</p><br><button class="btn" data-g="retry">Réessayer</button>`; }
+  };
+  const count = () => {
+    const l = rows.filter(x => x.v !== ''), n = l.filter(x => x.v).map(x => x.v), what = tv ? 'saison' : 'film';
+    $('#gsum').textContent = !l.length ? (tv ? 'Aucune saison vue' : 'Aucun film vu') : `${plural(l.length, what)} vu${tv ? 'e' : ''}${l.length > 1 ? 's' : ''}` + (n.length ? tv ? `, note de la série : ${Math.round(mean(n))}` : `, moyenne ${dec(mean(n))}` : '');
+  };
+  const draw = () => {
+    $('#gbody').innerHTML = `<p><strong>Tout noter d’un coup</strong></p><div class="seats" role="group" aria-label="Même note partout">${Array.from({ length: 10 }, (_, i) => `<button data-g="all" data-v="${i + 1}">${i + 1}</button>`).join('')}</div><div class="two"><button class="btn" data-g="all" data-v="0">Tout vu, sans note</button><button class="btn" data-g="all" data-v="">Tout décocher</button></div>
+    <p class="pickone"><strong>Ou choisir</strong></p>${rows.map((x, i) => `<div class="grow${x.poster ? '' : ' plain'}">${x.poster ? poster(x.poster, 'w185') : ''}<div><strong>${esc(x.name)}</strong><span class="soft small">${esc(x.sub)}</span></div><select class="field" id="g${i}" data-i="${i}" aria-label="${esc(x.name)}"><option value="">Pas vu${tv ? 'e' : ''}</option><option value="0">Vu${tv ? 'e' : ''}, sans note</option>${Array.from({ length: 10 }, (_, n) => `<option value="${10 - n}">${10 - n} / 10</option>`).join('')}</select></div>`).join('')}
+    <div class="gfoot"><p id="gsum" role="status"></p><button class="btn hot wide" data-g="save">Enregistrer</button></div>`;
+    rows.forEach((x, i) => { $('#g' + i).value = String(x.v); }); count();
+  };
+  const store = () => {
+    const before = {}, seen = rows.filter(x => x.v !== '');
+    if (tv) {
+      if (!seen.length) { toast('Choisis au moins une saison'); return; }
+      const sr = Object.fromEntries(seen.filter(x => x.v).map(x => [x.k, x.v])), l = Object.values(sr);
+      before[id] = items[id] && { ...items[id] };
+      put(id, { status: items[id]?.status === 'now' ? 'now' : 'seen', seen: seen.map(x => x.k), sr, rating: l.length ? Math.round(mean(l)) : items[id]?.rating || 0 });
+    } else {
+      for (const x of rows) {
+        const old = items[x.k];
+        if (x.v === value(old)) continue;
+        before[x.k] = old && { ...old };
+        if (x.v === '') delete items[x.k]; else put(x.k, { status: 'seen', rating: x.v });
+      }
+      save();
+    }
+    const n = Object.keys(before).filter(k => items[k] && before[k]?.status !== 'seen').length, changed = Object.keys(before).length;
+    closeGroup();
+    if (!changed) return;
+    if (route() === 'swipe') { past.push({ it: deck[0], dir: 'group', before, n, pile: [...deck] }); tally += n; }
+    render(); complete();
+    toast(tv ? 'Saisons enregistrées' : `${plural(changed, 'film')} enregistré${changed > 1 ? 's' : ''}`, 'Annuler', () => { if (route() === 'swipe' && past.at(-1)?.before === before) undoSwipe(); else { past = past.filter(p => p.before !== before); restore(before); render(); } });
+  };
+  g.addEventListener('click', e => {
+    if (e.target === g) { closeGroup(); return; }
+    const b = e.target.closest('[data-g]'); if (!b) return;
+    const act = b.dataset.g;
+    if (act === 'close') closeGroup();
+    if (act === 'retry') { $('#gbody').innerHTML = '<p class="soft">Chargement…</p>'; load(); }
+    if (act === 'all') { rows.forEach((x, i) => { x.v = b.dataset.v === '' ? '' : +b.dataset.v; $('#g' + i).value = b.dataset.v; }); g.querySelectorAll('.seats button').forEach(x => x.classList.toggle('on', +x.dataset.v <= +b.dataset.v)); count(); }
+    if (act === 'save') store();
+  });
+  g.addEventListener('change', e => { const x = rows[e.target.dataset.i]; if (!x) return; x.v = e.target.value === '' ? '' : +e.target.value; g.querySelectorAll('.seats .on').forEach(y => y.classList.remove('on')); count(); });
+  g.addEventListener('keydown', e => { if (e.key === 'Escape') closeGroup(); });
+  g.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
+  if (tv) draw(); else load();
+}
+
 /* ---------- Sauvegarde ---------- */
 // Le fichier contient la collection et les réglages, jamais la clé TMDB.
 const settings = () => ({ name, theme: read('cine.theme', ''), plats, rent, skip: [...skipped], nope: [...nope], deck: reached });
@@ -627,7 +704,7 @@ const str = v => typeof v === 'string' ? v : '', num = v => Number.isFinite(v) ?
 function clean(i) { // n'accepte d'un fichier que des champs bien formés
   if (!i || !['movie', 'tv'].includes(i.type) || !Number.isInteger(i.tid) || !['seen', 'watch', 'now'].includes(i.status) || (i.status === 'now' && i.type !== 'tv')) return null;
   const o = { id: i.type + '-' + i.tid, type: i.type, tid: i.tid, title: str(i.title) || 'Sans titre', year: str(i.year), poster: /^\/[\w.-]+$/.test(i.poster) ? i.poster : '', vote: num(i.vote), votes: num(i.votes), status: i.status, rating: Math.min(10, Math.max(0, Math.round(num(i.rating)))), date: /^\d{4}-\d\d-\d\d$/.test(i.date) ? i.date : '', note: str(i.note), fav: !!i.fav, added: num(i.added), mod: num(i.mod), runtime: num(i.runtime), full: !!i.full, genres: (Array.isArray(i.genres) ? i.genres : []).filter(str) };
-  if (i.type === 'tv') { o.seasons = (Array.isArray(i.seasons) ? i.seasons : []).map(s => ({ n: num(s?.n), c: num(s?.c) })); o.seen = (Array.isArray(i.seen) ? i.seen : []).filter(Number.isInteger); const ep = x => x && Number.isInteger(x.s) && Number.isInteger(x.e) ? { s: x.s, e: x.e, d: /^\d{4}-\d\d-\d\d$/.test(x.d) ? x.d : '' } : null; o.last = ep(i.last); o.next = ep(i.next); o.ended = !!i.ended; if (ep(i.at)) o.at = { s: i.at.s, e: i.at.e }; }
+  if (i.type === 'tv') { o.seasons = (Array.isArray(i.seasons) ? i.seasons : []).map(s => ({ n: num(s?.n), c: num(s?.c) })); o.seen = (Array.isArray(i.seen) ? i.seen : []).filter(Number.isInteger); const ep = x => x && Number.isInteger(x.s) && Number.isInteger(x.e) ? { s: x.s, e: x.e, d: /^\d{4}-\d\d-\d\d$/.test(x.d) ? x.d : '' } : null; o.last = ep(i.last); o.next = ep(i.next); o.ended = !!i.ended; o.sr = Object.fromEntries(Object.entries(i.sr || {}).filter(([k, v]) => /^\d+$/.test(k) && Number.isInteger(v) && v >= 1 && v <= 10)); if (ep(i.at)) o.at = { s: i.at.s, e: i.at.e }; }
   return o;
 }
 async function importAll(f) {
@@ -653,7 +730,7 @@ function render() {
 }
 history.scrollRestoration = 'manual';
 addEventListener('scroll', () => { pos[cur] = scrollY; }, { passive: true });
-addEventListener('hashchange', () => { const y = pos[route()] || 0, r = route(); cur = ''; depth++; $('#toast').className = ''; render(); scrollTo(0, /^(movie|tv)-/.test(r) ? 0 : y); cur = r; });
+addEventListener('hashchange', () => { closeGroup(); const y = pos[route()] || 0, r = route(); cur = ''; depth++; $('#toast').className = ''; render(); scrollTo(0, /^(movie|tv)-/.test(r) ? 0 : y); cur = r; });
 const status = () => route() === 'vus' ? 'seen' : 'watch';
 view.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
@@ -676,7 +753,7 @@ view.addEventListener('click', e => {
     rate() { const n = +v; put(id, { status: it?.status === 'now' ? 'now' : 'seen', rating: it?.rating === n ? 0 : n }); render(); view.querySelector(`[data-act=rate][data-v="${n}"]`)?.focus({ preventScroll: true }); },
     season() { const n = +v, s = it.seen || []; put(id, { seen: s.includes(n) ? s.filter(x => x !== n) : [...s, n] }); render(); },
     today() { put(id, { date: today() }); render(); },
-    swyes() { decide('yes'); }, swno() { decide('no'); }, swlater() { decide('later'); }, swrate() { decide('yes', +v); }, undo: undoSwipe,
+    swyes() { decide('yes'); }, swno() { decide('no'); }, swlater() { decide('later'); }, swrate() { decide('yes', +v); }, undo: undoSwipe, group() { openGroup(b.dataset.id); },
     reskip() { skipped = new Set(); reached = {}; past = []; write('cine.skip', []); write('cine.deck', {}); startDeck(); },
     answer() { answer(v); },
     plat() { const n = +v, o = offers.find(x => x.id === n), had = plats.some(x => x.id === n); plats = had ? plats.filter(x => x.id !== n) : [...plats, { id: n, name: o.name }]; write('cine.plats', plats); b.setAttribute('aria-pressed', !had); $('#platok').disabled = !plats.length && !rent; },
