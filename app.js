@@ -267,12 +267,12 @@ function stats() {
     ${rated.length ? `<div><span class="big">${dec(mean(rated.map(i => i.rating)))}</span><br>ma moyenne</div>` : ''}${both.length ? `<div><span class="big">${dec(mean(both.map(i => i.vote)))}</span><br>le public, mêmes titres</div>` : ''}</div>`;
     if (rated.length) {
       const c = Array.from({ length: 10 }, (_, i) => rated.filter(x => x.rating === i + 1).length), m = Math.max(...c);
-      h += `<h2>Mes notes</h2><div class="hist">${c.map((n, i) => `<div>${n || ''}<i style="height:${n / m * 120}px"></i><span class="soft">${i + 1}</span></div>`).join('')}</div>`;
+      h += `<h2>Mes notes</h2><div class="hist">${c.map((n, i) => { const t = `${n || ''}<i style="height:${n / m * 120}px"></i><span class="soft">${i + 1}</span>`; return n ? `<a href="#liste-note-${i + 1}" aria-label="Note ${i + 1} : ${plural(n, 'titre')}">${t}</a>` : `<div>${t}</div>`; }).join('')}</div><p class="soft small again">Touche une note, un genre ou une année pour voir les titres.</p>`;
     }
-    const bars = (t, pairs) => { const m = Math.max(...pairs.map(p => p[1])); return pairs.length ? `<h2>${t}</h2><div class="bars">${pairs.map(([k, n]) => `<div><span>${esc(k)}</span><i style="width:${n / m * 100}%"></i><span>${n}</span></div>`).join('')}</div>` : ''; };
+    const bars = (t, sort, pairs) => { const m = Math.max(...pairs.map(p => p[1])); return pairs.length ? `<h2>${t}</h2><div class="bars">${pairs.map(([k, n]) => `<a href="#liste-${sort}-${esc(encodeURIComponent(k))}"><span>${esc(k)}</span><i style="width:${n / m * 100}%"></i><span>${n}</span></a>`).join('')}</div>` : ''; };
     const tally = a => Object.entries(a.reduce((o, k) => (o[k] = (o[k] || 0) + 1, o), {}));
-    h += bars('Genres les plus vus', tally(l.flatMap(i => i.genres || [])).sort((a, b) => b[1] - a[1]).slice(0, 6));
-    h += bars('Vus par année', tally(l.filter(i => i.date).map(i => i.date.slice(0, 4))).sort((a, b) => b[0] - a[0]).slice(0, 8));
+    h += bars('Genres les plus vus', 'genre', tally(l.flatMap(i => i.genres || [])).sort((a, b) => b[1] - a[1]).slice(0, 6));
+    h += bars('Vus par année', 'an', tally(l.filter(i => i.date).map(i => i.date.slice(0, 4))).sort((a, b) => b[0] - a[0]).slice(0, 8));
     const off = both.map(i => [i, i.rating - i.vote]).filter(x => Math.abs(x[1]) >= 1.5).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10);
     if (off.length) h += `<h2>En désaccord avec le public</h2><p class="soft" style="margin-bottom:12px">${Math.abs(gap) < .05 ? 'En moyenne, mes notes collent à celles du public.' : `En moyenne, je note ${dec(Math.abs(gap))} point ${gap > 0 ? 'au-dessus' : 'en dessous'} du public.`}</p><div class="scroller">${off.map(x => card(x[0])).join('')}</div>`;
   } else h += '<p class="soft">Les chiffres apparaîtront après le premier titre marqué comme vu.</p>';
@@ -282,6 +282,17 @@ function stats() {
   <h2>Catalogue</h2>${key ? '<p style="margin-bottom:14px">Clé TMDB enregistrée.</p><button class="btn wide" data-act="unkey">Changer de clé</button>' : keyForm()}
   <p class="soft small" style="margin-top:28px">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   view.innerHTML = h;
+}
+
+// Titres derrière une barre du bilan : #liste-note-8, #liste-genre-Drame, #liste-an-2026
+function statList(r) {
+  const [, sort, raw] = r.match(/^liste-(note|genre|an)-(.+)$/);
+  let v = raw; try { v = decodeURIComponent(raw); } catch {}
+  const test = { note: i => i.rating === +v, genre: i => (i.genres || []).includes(v), an: i => (i.date || '').slice(0, 4) === v }[sort];
+  const l = all('seen').filter(test).sort((a, b) => sort === 'an' ? b.date.localeCompare(a.date) : (b.rating || 0) - (a.rating || 0) || a.title.localeCompare(b.title, 'fr'));
+  const films = l.filter(i => i.type === 'movie'), tv = l.filter(i => i.type === 'tv');
+  const part = (t, x) => x.length ? `${films.length && tv.length ? `<h2>${t}</h2>` : ''}<div class="grid">${x.map(card).join('')}</div>` : '';
+  view.innerHTML = `<header class="top"><h1>${sort === 'note' ? `Notés ${esc(v)} / 10` : sort === 'an' ? `Vus en ${esc(v)}` : esc(v)}</h1><button class="btn" data-act="back">Retour</button></header><p class="soft" style="margin-bottom:16px">${l.length ? plural(l.length, 'titre') : 'Aucun titre ici pour le moment.'}</p>${part('Films', films)}${part('Séries', tv)}`;
 }
 
 /* ---------- Tri par glissement ---------- */
@@ -769,12 +780,12 @@ async function importAll(f) {
 }
 
 /* ---------- Navigation et actions ---------- */
-const route = () => { const h = location.hash.slice(1); return /^(movie|tv|person)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe', 'ce-soir', 'pour-toi'].includes(h) ? h : 'vus'; };
+const route = () => { const h = location.hash.slice(1); return /^(movie|tv|person)-\d+$|^liste-(note|genre|an)-.+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe', 'ce-soir', 'pour-toi'].includes(h) ? h : 'vus'; };
 const pos = {}; let cur = '', tab = 'vus', depth = 0;
 function render() {
   const r = route();
-  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else if (r === 'ce-soir') tonight(); else if (r === 'pour-toi') forYouPage(); else if (r.startsWith('person-')) personPage(r); else detail(r);
-  if (r === 'swipe' || r === 'pour-toi') tab = 'chercher'; else if (!/^(movie|tv|person)-/.test(r)) tab = r;
+  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else if (r === 'ce-soir') tonight(); else if (r === 'pour-toi') forYouPage(); else if (r.startsWith('liste-')) statList(r); else if (r.startsWith('person-')) personPage(r); else detail(r);
+  if (r === 'swipe' || r === 'pour-toi') tab = 'chercher'; else if (r.startsWith('liste-')) tab = 'bilan'; else if (!/^(movie|tv|person)-/.test(r)) tab = r;
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 history.scrollRestoration = 'manual';
