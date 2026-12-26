@@ -158,7 +158,7 @@ const screenArt = `<svg viewBox="0 0 420 270" aria-hidden="true"><rect width="42
 const segs = () => `<div class="seg">${[['', 'Tout'], ['movie', 'Films'], ['tv', 'Séries']].map(([v, l]) => `<button data-act="type" data-v="${v}" aria-pressed="${prefs.type === v}">${l}</button>`).join('')}</div>`;
 
 /* ---------- Pages ---------- */
-let filter = '', query = '', page = 1, found = [], more = false, seq = 0;
+let people = [], filter = '', query = '', page = 1, found = [], more = false, seq = 0;
 const sorts = {
   added: ['Ajout récent', (a, b) => b.added - a.added],
   date: ['Vu récemment', (a, b) => (b.date || '').localeCompare(a.date || '') || b.added - a.added],
@@ -194,13 +194,13 @@ function fill(status, g = $('#genre').value) {
 const keyForm = () => `<form id="keyform"><label for="key">Clé API TMDB</label><input class="field" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Colle ta clé ici"><p class="soft small" style="margin:8px 0 14px">Gratuite : crée un compte sur <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a>, puis Paramètres, API. Elle reste sur ce téléphone.</p><button class="btn hot wide">Enregistrer la clé</button></form>`;
 function search() {
   if (!key) { view.innerHTML = `<div class="empty">${screenArt}<h1>Branche le catalogue</h1><p>Les affiches et les notes du public viennent de TMDB. Il faut une clé, une seule fois.</p></div>${keyForm()}`; return; }
-  view.innerHTML = `<header class="top"><h1>Chercher</h1></header><div class="tools"><input class="field" id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Titre d’un film ou d’une série" aria-label="Titre d’un film ou d’une série" value="${esc(query)}"><a class="btn hot wide" href="#swipe">Trier en glissant les affiches</a></div><div id="foryou"></div><div id="list"></div>`;
+  view.innerHTML = `<header class="top"><h1>Chercher</h1></header><div class="tools"><input class="field" id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Film, série, acteur, réalisateur" aria-label="Film, série, acteur ou réalisateur" value="${esc(query)}"><a class="btn hot wide" href="#swipe">Trier en glissant les affiches</a></div><div id="foryou"></div><div id="list"></div>`;
   fyStrip();
-  if (found.length) results(); else run();
+  if (found.length || people.length) results(); else run();
 }
 function results() {
   const l = $('#list'); if (!l || route() !== 'chercher') return;
-  l.innerHTML = `${query.trim() ? '' : '<h2 style="margin-top:0">Tendances de la semaine</h2>'}${found.map(row).join('') || '<p class="soft">Aucun résultat. Essaie le titre original.</p>'}${more ? '<button class="btn wide" data-act="more">Plus de résultats</button>' : ''}`;
+  l.innerHTML = `${query.trim() ? (people.length ? `<h2 style="margin-top:0">Personnes</h2><div class="scroller">${people.map(p => face(p, jobName(p.known_for_department))).join('')}</div>${found.length ? '<h2>Films et séries</h2>' : ''}` : '') : '<h2 style="margin-top:0">Tendances de la semaine</h2>'}${found.map(row).join('') || (people.length && query.trim() ? '' : '<p class="soft">Aucun résultat. Essaie le titre original.</p>')}${more ? '<button class="btn wide" data-act="more">Plus de résultats</button>' : ''}`;
 }
 async function run(next) {
   const me = ++seq, q = query.trim();
@@ -209,6 +209,7 @@ async function run(next) {
   try {
     const r = await (q ? api('search/multi', { query: q, page, include_adult: 'false' }) : api('trending/all/week', { page }));
     if (me !== seq) return;
+    if (!next) people = q ? r.results.filter(x => x.media_type === 'person').slice(0, 8) : [];
     const ids = new Set(found.map(i => i.id));
     found = found.concat(r.results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => brief(x)).filter(i => !ids.has(i.id)));
     more = page < r.total_pages; results();
@@ -236,9 +237,9 @@ async function detail(id) {
 }
 function sheet(id) {
   const it = items[id] || known.get(id), r = loaded.get(id), s = it.status === 'seen', now = it.status === 'now', f = now && follow(it);
-  const names = l => l.map(p => esc(p.name)).join(', ');
+  const names = l => l.map(p => `<a href="#person-${+p.id}">${esc(p.name)}</a>`).join(', ');
   const makers = r ? (it.type === 'tv' ? r.created_by || [] : (r.credits?.crew || []).filter(c => c.job === 'Director')) : [];
-  const cast = r?.credits?.cast?.slice(0, 6) || [];
+  const cast = r?.credits?.cast?.slice(0, 15) || [];
   const recs = (r?.recommendations?.results || []).filter(x => x.poster_path).slice(0, 12).map(x => brief(x, x.media_type || it.type));
   const len = it.type === 'tv' ? (it.seasons?.length ? plural(it.seasons.length, 'saison') : '') : it.runtime ? `${Math.floor(it.runtime / 60)} h ${String(it.runtime % 60).padStart(2, '0')}` : '';
   view.innerHTML = `<div class="hero"><button class="back" data-act="back" aria-label="Retour"><svg viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button>${r?.backdrop_path ? `<img alt="" src="${esc(img(r.backdrop_path, 'w780'))}">` : ''}</div>
@@ -252,7 +253,8 @@ function sheet(id) {
   <label for="date">Vu le</label><div class="two"><input class="field" type="date" id="date" max="${today()}" value="${esc(it.date)}"><button class="btn" data-act="today">Aujourd’hui</button></div>` : ''}
   ${s || now ? `<label for="note">Mon avis</label><textarea class="field" id="note" placeholder="Ce que j’en ai pensé">${esc(it.note)}</textarea>` : ''}
   ${r?.overview ? `<h2>Synopsis</h2><p>${esc(r.overview)}</p>` : ''}
-  <div class="facts">${it.genres?.length ? `<p><span class="soft">Genres</span> ${esc(it.genres.join(', '))}</p>` : ''}${makers.length ? `<p><span class="soft">${it.type === 'tv' ? 'Création' : 'Réalisation'}</span> ${names(makers)}</p>` : ''}${cast.length ? `<p><span class="soft">Avec</span> ${names(cast)}</p>` : ''}${r ? `<p><span class="soft">En streaming</span> ${esc((streams.get(id) || []).slice(0, 6).map(x => x.name).join(', ')) || 'rien trouvé en France'} <span class="soft small">(source JustWatch)</span></p>${rentals.get(id)?.length ? `<p><span class="soft">À louer</span> ${esc(rentals.get(id).slice(0, 5).join(', '))}</p>` : ''}` : ''}</div>
+  <div class="facts">${it.genres?.length ? `<p><span class="soft">Genres</span> ${esc(it.genres.join(', '))}</p>` : ''}${makers.length ? `<p><span class="soft">${it.type === 'tv' ? 'Création' : 'Réalisation'}</span> ${names(makers)}</p>` : ''}${r ? `<p><span class="soft">En streaming</span> ${esc((streams.get(id) || []).slice(0, 6).map(x => x.name).join(', ')) || 'rien trouvé en France'} <span class="soft small">(source JustWatch)</span></p>${rentals.get(id)?.length ? `<p><span class="soft">À louer</span> ${esc(rentals.get(id).slice(0, 5).join(', '))}</p>` : ''}` : ''}</div>
+  ${cast.length ? `<h2>Distribution</h2><div class="scroller">${cast.map(p => face(p, p.character)).join('')}</div>` : ''}
   ${recs.length ? `<h2>Dans le même esprit</h2><div class="scroller">${recs.map(card).join('')}</div>` : ''}`;
 }
 function minutes(i) { return !i.runtime ? 0 : i.status === 'now' ? i.runtime * follow(i).done : i.type === 'movie' ? i.runtime : i.runtime * (i.seasons || []).filter(s => i.seen?.includes(s.n)).reduce((n, s) => n + s.c, 0); }
@@ -395,6 +397,53 @@ addEventListener('keydown', e => {
   const d = { ArrowRight: 'yes', ArrowLeft: 'no', ArrowUp: 'later' }[e.key];
   if (d) { e.preventDefault(); decide(d); $('.swipe')?.focus({ preventScroll: true }); }
 });
+
+/* ---------- Personnes ---------- */
+const jobName = d => ({ Acting: 'Interprétation', Directing: 'Réalisation', Writing: 'Scénario', Production: 'Production', Sound: 'Musique et son', Camera: 'Image', Editing: 'Montage' }[d] || '');
+const initials = n => String(n || '').split(/\s+/).slice(0, 2).map(w => w[0] || '').join('');
+const portrait = (p, w = 'w185') => `<span class="portrait">${esc(initials(p.name))}${p.profile_path ? `<img loading="lazy" alt="" src="${esc(img(p.profile_path, w))}">` : ''}</span>`;
+const face = (p, sub) => `<a class="face" href="#person-${+p.id}">${portrait(p)}<b>${esc(p.name)}</b><span class="soft">${esc(sub)}</span></a>`;
+const persons = new Map(); let pRole = '', pMore = false, pLast = '';
+const behind = { Director: 'Réalisation', Creator: 'Création', Writer: 'Scénario', Screenplay: 'Scénario' };
+function works(p, role) { // films et séries déjà sortis, sans plateaux télé ni apparitions en tant que soi-même
+  const c = p.combined_credits || {}, m = new Map();
+  const l = role === 'cast' ? (c.cast || []).filter(x => !/^(self|himself|herself|lui-même|elle-même|soi-même)\b/i.test(x.character || '')) : (c.crew || []).filter(x => behind[x.job]);
+  for (const x of l) {
+    const d = x.release_date || x.first_air_date;
+    if (!['movie', 'tv'].includes(x.media_type) || !d || d > today() || (x.genre_ids || []).some(g => [10763, 10764, 10767].includes(g))) continue;
+    const it = brief(x);
+    if (!m.has(it.id)) m.set(it.id, it);
+  }
+  return [...m.values()];
+}
+async function personPage(id) {
+  if (pLast !== id) { pLast = id; pRole = ''; pMore = false; }
+  if (!persons.has(id)) {
+    if (!key) { search(); return; }
+    view.innerHTML = '<p class="soft">Chargement…</p>';
+    try {
+      const p = await api('person/' + id.slice(7), { append_to_response: 'combined_credits' });
+      persons.set(id, p);
+    } catch (e) { if (route() === id) view.innerHTML = `<p>${esc(e.message)}</p><br><button class="btn" data-act="retry">Réessayer</button> <button class="btn" data-act="back">Retour</button>`; return; }
+    if (route() !== id) return;
+  }
+  const p = persons.get(id), sets = { cast: works(p, 'cast'), crew: works(p, 'crew') };
+  const role = pRole || (p.known_for_department === 'Acting' ? (sets.cast.length ? 'cast' : 'crew') : sets.crew.length ? 'crew' : 'cast');
+  const mine = i => ['seen', 'now'].includes(items[i.id]?.status), list = sets[role];
+  const seen = list.filter(mine).sort((a, b) => (items[b.id].rating || 0) - (items[a.id].rating || 0) || b.votes - a.votes), rest = list.filter(i => !mine(i)).sort((a, b) => b.votes - a.votes);
+  const notes = seen.map(i => items[i.id].rating).filter(Boolean);
+  const age = (a, b) => { const [y, m, d] = a.split('-').map(Number), [Y, M, D] = b.split('-').map(Number); return Y - y - (M < m || (M === m && D < d) ? 1 : 0); };
+  const long = d => new Date(d + 'T00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  const life = !p.birthday ? '' : p.deathday ? `${long(p.birthday)} – ${long(p.deathday)}, à ${age(p.birthday, p.deathday)} ans` : `${age(p.birthday, today())} ans, ${long(p.birthday)}`;
+  const shown = pMore ? rest : rest.slice(0, 12);
+  view.innerHTML = `<div class="who"><button class="back" data-act="back" aria-label="Retour"><svg viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button>${portrait(p, 'h632')}<h1>${esc(p.name)}</h1><p class="soft">${[jobName(p.known_for_department), esc(life)].filter(Boolean).join('<br>')}</p></div>
+  ${p.biography ? `<details class="bio"><summary>Biographie</summary><p>${esc(p.biography).replace(/\n+/g, '<br><br>')}</p></details>` : ''}
+  ${sets.cast.length && sets.crew.length ? `<div class="seg roles"><button data-act="prole" data-v="cast" aria-pressed="${role === 'cast'}">Devant la caméra</button><button data-act="prole" data-v="crew" aria-pressed="${role === 'crew'}">Derrière la caméra</button></div>` : ''}
+  <div class="score"><div><span class="big">${seen.length}</span> <span class="soft">/ ${list.length}</span><br>Déjà vus</div><div><span class="big">${notes.length ? dec(mean(notes)) : '–'}</span> <span class="soft">/ 10</span><br>Ma moyenne</div></div>
+  ${seen.length ? `<h2>Déjà vus</h2><div class="grid">${seen.map(card).join('')}</div>` : ''}
+  ${rest.length ? `<h2>${seen.length ? 'Pas encore vus' : 'Filmographie'}</h2><div class="grid">${shown.map(card).join('')}</div>${shown.length < rest.length ? `<button class="btn wide again" data-act="pmore">Voir les ${rest.length - shown.length} autres</button>` : ''}` : ''}
+  ${list.length ? '' : '<p class="soft">Aucun film ni série à afficher.</p>'}`;
+}
 
 /* ---------- Pour toi ---------- */
 // Part des titres bien notés, croise leurs recommandations TMDB, puis pondère par les genres aimés ou non.
@@ -720,12 +769,12 @@ async function importAll(f) {
 }
 
 /* ---------- Navigation et actions ---------- */
-const route = () => { const h = location.hash.slice(1); return /^(movie|tv)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe', 'ce-soir', 'pour-toi'].includes(h) ? h : 'vus'; };
+const route = () => { const h = location.hash.slice(1); return /^(movie|tv|person)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe', 'ce-soir', 'pour-toi'].includes(h) ? h : 'vus'; };
 const pos = {}; let cur = '', tab = 'vus', depth = 0;
 function render() {
   const r = route();
-  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else if (r === 'ce-soir') tonight(); else if (r === 'pour-toi') forYouPage(); else detail(r);
-  if (r === 'swipe' || r === 'pour-toi') tab = 'chercher'; else if (!/^(movie|tv)-/.test(r)) tab = r;
+  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else if (r === 'ce-soir') tonight(); else if (r === 'pour-toi') forYouPage(); else if (r.startsWith('person-')) personPage(r); else detail(r);
+  if (r === 'swipe' || r === 'pour-toi') tab = 'chercher'; else if (!/^(movie|tv|person)-/.test(r)) tab = r;
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 history.scrollRestoration = 'manual';
@@ -767,6 +816,7 @@ view.addEventListener('click', e => {
     fywatch() { const q = b.dataset.id; put(q, { status: 'watch' }); details(q).catch(() => {}); render(); toast('Ajouté à À voir', 'Annuler', () => { delete items[q]; save(); render(); }); },
     fyno() { const q = b.dataset.id, keep = () => write('cine.nope', [...nope]); nope.add(q); keep(); render(); toast('Ce titre ne sera plus proposé', 'Annuler', () => { nope.delete(q); keep(); render(); }); },
     snooze() { write('cine.snooze', Date.now() + 7 * 864e5); render(); toast('Rappel dans une semaine'); },
+    prole() { pRole = v; pMore = false; render(); }, pmore() { pMore = true; render(); },
     theme() { setTheme(v); write('cine.theme', theme); b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
     export: exportAll,
     import() { $('#file').click(); },
