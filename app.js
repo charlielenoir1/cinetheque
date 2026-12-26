@@ -48,9 +48,20 @@ function streamsOf(w) { // abonnement ou gratuit en France, sans location ni ach
   for (const x of [...(f.flatrate || []), ...(f.free || []), ...(f.ads || [])]) m.set(x.provider_id, { id: x.provider_id, name: x.provider_name });
   return [...m.values()];
 }
+const trailers = new Map();
+function trailerOf(v) { // bande-annonce avant teaser, français avant anglais, officielle avant le reste
+  const pts = x => (x.type === 'Trailer' ? 8 : 0) + (x.iso_639_1 === 'fr' ? 4 : 0) + (x.official ? 1 : 0);
+  return (v?.results || []).filter(x => x.site === 'YouTube' && ['Trailer', 'Teaser'].includes(x.type) && /^[\w-]{6,20}$/.test(x.key)).sort((a, b) => pts(b) - pts(a))[0] || null;
+}
+function trailerBtn(it) { // sans vidéo connue : recherche YouTube
+  if (!trailers.has(it.id)) return '';
+  const t = trailers.get(it.id), url = t ? 'https://www.youtube.com/watch?v=' + t.key : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(`${it.title} ${it.year} bande annonce`);
+  const label = !t ? 'Chercher la bande-annonce' : (t.type === 'Teaser' ? 'Teaser' : 'Bande-annonce') + (/vost/i.test(t.name) ? ' sous-titrée' : t.iso_639_1 === 'en' ? ' en anglais' : '');
+  return `<a class="btn wide trailer" href="${esc(url)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>${label}</a>`;
+}
 async function details(id) {
   const [type, tid] = id.split('-');
-  const r = await api(`${type}/${tid}`, { append_to_response: 'credits,recommendations,watch/providers' });
+  const r = await api(`${type}/${tid}`, { append_to_response: 'credits,recommendations,watch/providers,videos', include_video_language: 'fr,en,null' });
   const it = brief(r, type);
   it.full = true;
   it.genres = (r.genres || []).map(g => g.name);
@@ -61,7 +72,7 @@ async function details(id) {
     const ep = x => x?.season_number > 0 ? { s: x.season_number, e: x.episode_number, d: x.air_date || '' } : null;
     it.last = ep(r.last_episode_to_air); it.next = ep(r.next_episode_to_air); it.ended = ['Ended', 'Canceled'].includes(r.status); it.chk = Date.now();
   }
-  known.set(id, it); streams.set(id, streamsOf(r['watch/providers']));
+  known.set(id, it); streams.set(id, streamsOf(r['watch/providers'])); trailers.set(id, trailerOf(r.videos));
   if (items[id]) { // rafraîchit la note moyenne sans toucher aux données perso
     const had = items[id].full;
     Object.assign(items[id], it);
@@ -232,6 +243,7 @@ function sheet(id) {
   <div class="head">${poster(it)}<div><h1>${esc(it.title)}</h1><p class="soft small">${[kind(it.type), esc(it.year), len].filter(Boolean).join(', ')}</p></div></div>
   <div class="score"><div><span class="big">${it.rating || '–'}</span> <span class="soft">/ 10</span><br>Ma note</div><div><span class="big">${pub(it)}</span> <span class="soft">/ 10</span><br>Public<span class="soft small"> ${it.votes ? `(${it.votes.toLocaleString('fr-FR')} votes)` : ''}</span></div></div>
   <div class="acts${it.type === 'tv' ? ' four' : ''}"><button class="btn" data-act="seen" aria-pressed="${s}">Déjà vu</button>${it.type === 'tv' ? `<button class="btn" data-act="now" aria-pressed="${now}">En cours</button>` : ''}<button class="btn" data-act="watch" aria-pressed="${it.status === 'watch'}">À voir</button><button class="btn" data-act="fav" aria-pressed="${!!it.fav}" aria-label="Coup de cœur"><svg viewBox="0 0 24 24"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg></button></div>
+  ${trailerBtn(it)}
   ${now ? `<h2>Où j’en suis</h2><p class="soft">${esc(followText(it))}</p>${bar(it)}${f.next ? `<button class="btn hot wide" data-act="ep" data-id="${esc(id)}">${epName(f.next)} vu</button>` : ''}${f.l.length ? `<div class="two" style="margin-top:10px"><select class="field" id="atS" aria-label="Saison">${f.l.map(x => `<option value="${x.n}"${x.n === f.at.s ? ' selected' : ''}>Saison ${x.n}</option>`).join('')}</select><select class="field" id="atE" aria-label="Dernier épisode vu">${Array.from({ length: (f.l.find(x => x.n === f.at.s)?.c || 0) + 1 }, (_, i) => `<option value="${i}"${i === f.at.e ? ' selected' : ''}>${i ? 'Épisode ' + i + ' vu' : 'Pas commencée'}</option>`).join('')}</select></div>` : ''}` : ''}
   <h2>Noter</h2><div class="seats" role="group" aria-label="Ma note sur 10">${Array.from({ length: 10 }, (_, i) => `<button data-act="rate" data-v="${i + 1}" class="${i < (it.rating || 0) ? 'on' : ''}" aria-pressed="${it.rating === i + 1}">${i + 1}</button>`).join('')}</div>
   ${s ? `${it.seasons?.length ? `<h2>Saisons vues</h2><div class="chips">${it.seasons.map(x => `<button data-act="season" data-v="${x.n}" aria-pressed="${!!it.seen?.includes(x.n)}" aria-label="Saison ${x.n}">S${x.n}</button>`).join('')}</div>` : ''}
@@ -551,7 +563,7 @@ function drawPick() {
   view.innerHTML = `<header class="top"><h1>Ce soir</h1><span class="soft">${items[it.id]?.status === 'watch' ? 'Dans ta liste À voir' : ''}</span></header>
   <a class="pickcard" href="#${esc(it.id)}">${poster(it, 'w500')}<div><h2>${esc(it.title)}</h2><p class="soft small">${[kind(it.type), esc(it.year), mins].filter(Boolean).join(', ')}</p><p class="pubnote"><span class="mine">${pub(it)}</span> public</p><p class="small">${shown ? (shown.length ? 'Sur ' + esc(shown.slice(0, 3).map(x => x.name).join(', ')) : 'Pas trouvé en streaming') : ''}</p></div></a>
   ${it.overview || full.overview ? `<p class="syn">${esc(it.overview || full.overview)}</p>` : ''}
-  <div class="stack"><button class="btn hot" data-act="other" ${pool.length > 1 ? '' : 'disabled'}>Une autre idée</button><div class="two"><button class="btn" data-act="pickwatch" aria-pressed="${items[it.id]?.status === 'watch'}">À voir</button><button class="btn" data-act="pickseen">Déjà vu</button></div></div>
+  <div class="stack"><button class="btn hot" data-act="other" ${pool.length > 1 ? '' : 'disabled'}>Une autre idée</button><div class="two"><button class="btn" data-act="pickwatch" aria-pressed="${items[it.id]?.status === 'watch'}">À voir</button><button class="btn" data-act="pickseen">Déjà vu</button></div>${trailerBtn(it)}</div>
   ${relaxed ? `<p class="soft small again">Peu de titres correspondaient : j’ai élargi ${relaxed}.</p>` : ''}
   ${pool.length > 1 ? `<h2>Aussi pour ce soir</h2><div class="grid">${pool.slice(1, 7).map(card).join('')}</div>` : ''}${chips}`;
   if (!streams.has(it.id)) details(it.id).then(({ it: d, r }) => { d.overview = r.overview || ''; if (route() === 'ce-soir' && pool?.[0]?.id === it.id && step === questions.length) drawPick(); }).catch(() => {});
