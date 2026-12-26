@@ -204,6 +204,7 @@ function stats() {
     if (off.length) h += `<h2>En désaccord avec le public</h2><p class="soft" style="margin-bottom:12px">${Math.abs(gap) < .05 ? 'En moyenne, mes notes collent à celles du public.' : `En moyenne, je note ${dec(Math.abs(gap))} point ${gap > 0 ? 'au-dessus' : 'en dessous'} du public.`}</p><div class="scroller">${off.map(x => card(x[0])).join('')}</div>`;
   } else h += '<p class="soft">Les chiffres apparaîtront après le premier titre marqué comme vu.</p>';
   h += `<h2>Sauvegarde</h2><p class="soft" style="margin-bottom:14px">Tout est enregistré uniquement sur ce téléphone. Exporte un fichier de temps en temps pour ne rien perdre.</p><div class="stack"><button class="btn hot" data-act="export">Exporter ma collection</button><button class="btn" data-act="import">Importer une sauvegarde</button><input type="file" id="file" accept=".json,application/json" hidden></div>
+  <h2>Mon prénom</h2><input class="field" id="myname" aria-label="Mon prénom" maxlength="24" autocomplete="given-name" value="${esc(name)}">
   <h2>Catalogue</h2>${key ? '<p style="margin-bottom:14px">Clé TMDB enregistrée.</p><button class="btn wide" data-act="unkey">Changer de clé</button>' : keyForm()}
   <p class="soft small" style="margin-top:28px">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   view.innerHTML = h;
@@ -522,6 +523,7 @@ view.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'filter') { filter = t.value; fill(status()); }
   if (t.id === 'q') { query = t.value; clearTimeout(qT); qT = setTimeout(() => run(), 350); }
+  if (t.id === 'myname') { name = t.value.trim(); write('cine.name', name); }
   if (t.id === 'note' && items[route()]) put(route(), { note: t.value });
 });
 view.addEventListener('change', e => {
@@ -539,7 +541,36 @@ view.addEventListener('submit', async e => {
   try { await api('configuration'); write('cine.key', key); found = []; render(); toast('Catalogue branché'); complete(); }
   catch (err) { key = old; b.disabled = false; toast(err.message.startsWith('Clé') ? 'Clé refusée par TMDB. Vérifie le copier-coller.' : err.message); }
 });
-cur = route(); render(); complete();
+/* ---------- Écran d'accueil ---------- */
+// Une fois par lancement. Le prénom reste sur le téléphone : il n'est pas dans le code.
+let name = String(read('cine.name', '') || '');
+const wall = el => { // trois colonnes d'affiches qui défilent, en boucle
+  const own = shuffle(Object.values(items).filter(i => i.poster).map(i => i.poster)).slice(0, 18);
+  const list = [...new Set([...own, ...(own.length < 18 ? read('cine.wall', []).filter(p => /^\/[\w.-]+$/.test(p)) : [])])].slice(0, 18);
+  const tiles = Array.from({ length: 18 }, (_, i) => list.length ? list[(i + Math.floor(i / list.length)) % list.length] : '');
+  el.innerHTML = [0, 1, 2].map(c => { const t = tiles.filter((_, i) => i % 3 === c).map(p => `<div>${p ? `<img alt="" src="${esc(img(p, 'w185'))}">` : ''}</div>`).join(''); return `<div class="col">${t}${t}</div>`; }).join('');
+  return own.length;
+};
+function welcome() {
+  try { if (sessionStorage.getItem('cine.in')) return; } catch { /* sans stockage de session, l'accueil s'affiche simplement */ }
+  const w = document.createElement('form'), rest = [view, $('#tabs')];
+  w.id = 'welcome'; w.setAttribute('aria-label', 'Accueil');
+  w.innerHTML = `<div class="wall" aria-hidden="true"></div><div class="hello"><p>Ma cinémathèque</p>${name ? `<h1 style="font-size:min(92px,calc(min(82vw, 420px) / ${Math.max(4, name.length)} / .6))">${esc(name)}</h1>` : '<label for="firstname">Quel est ton prénom ?</label><input class="field" id="firstname" maxlength="24" autocomplete="given-name" required>'}<button class="btn hot wide">Entrer</button></div>`;
+  document.body.append(w); rest.forEach(e => e.inert = true); document.documentElement.classList.add('locked');
+  const bg = w.querySelector('.wall');
+  bg.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
+  if (wall(bg) < 18 && key) api('trending/all/week').then(r => { const had = read('cine.wall', []).length; write('cine.wall', r.results.map(x => x.poster_path).filter(Boolean)); if (!had && w.isConnected) wall(bg); }).catch(() => {});
+  w.addEventListener('submit', e => {
+    e.preventDefault();
+    const f = w.querySelector('#firstname');
+    if (f) { if (!f.value.trim()) { f.value = ''; f.focus(); return; } name = f.value.trim(); write('cine.name', name); if (route() === 'bilan') render(); }
+    try { sessionStorage.setItem('cine.in', '1'); } catch { /* idem */ }
+    rest.forEach(x => x.inert = false); document.documentElement.classList.remove('locked');
+    document.activeElement?.blur(); w.classList.add('out'); setTimeout(() => w.remove(), 450);
+  });
+}
+
+cur = route(); render(); welcome(); complete();
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
