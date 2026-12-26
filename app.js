@@ -59,6 +59,8 @@ function trailerBtn(it) { // sans vidéo connue : recherche YouTube
   const label = !t ? 'Chercher la bande-annonce' : (t.type === 'Teaser' ? 'Teaser' : 'Bande-annonce') + (/vost/i.test(t.name) ? ' sous-titrée' : t.iso_639_1 === 'en' ? ' en anglais' : '');
   return `<a class="btn wide trailer" href="${esc(url)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>${label}</a>`;
 }
+const rentals = new Map(); // magasins de location en France
+const rentOf = w => [...new Set((w?.results?.FR?.rent || []).map(x => x.provider_name))];
 async function details(id) {
   const [type, tid] = id.split('-');
   const r = await api(`${type}/${tid}`, { append_to_response: 'credits,recommendations,watch/providers,videos', include_video_language: 'fr,en,null' });
@@ -72,7 +74,7 @@ async function details(id) {
     const ep = x => x?.season_number > 0 ? { s: x.season_number, e: x.episode_number, d: x.air_date || '' } : null;
     it.last = ep(r.last_episode_to_air); it.next = ep(r.next_episode_to_air); it.ended = ['Ended', 'Canceled'].includes(r.status); it.chk = Date.now();
   }
-  known.set(id, it); streams.set(id, streamsOf(r['watch/providers'])); trailers.set(id, trailerOf(r.videos));
+  known.set(id, it); streams.set(id, streamsOf(r['watch/providers'])); trailers.set(id, trailerOf(r.videos)); rentals.set(id, rentOf(r['watch/providers']));
   if (items[id]) { // rafraîchit la note moyenne sans toucher aux données perso
     const had = items[id].full;
     Object.assign(items[id], it);
@@ -250,7 +252,7 @@ function sheet(id) {
   <label for="date">Vu le</label><div class="two"><input class="field" type="date" id="date" max="${today()}" value="${esc(it.date)}"><button class="btn" data-act="today">Aujourd’hui</button></div>` : ''}
   ${s || now ? `<label for="note">Mon avis</label><textarea class="field" id="note" placeholder="Ce que j’en ai pensé">${esc(it.note)}</textarea>` : ''}
   ${r?.overview ? `<h2>Synopsis</h2><p>${esc(r.overview)}</p>` : ''}
-  <div class="facts">${it.genres?.length ? `<p><span class="soft">Genres</span> ${esc(it.genres.join(', '))}</p>` : ''}${makers.length ? `<p><span class="soft">${it.type === 'tv' ? 'Création' : 'Réalisation'}</span> ${names(makers)}</p>` : ''}${cast.length ? `<p><span class="soft">Avec</span> ${names(cast)}</p>` : ''}${r ? `<p><span class="soft">En streaming</span> ${esc((streams.get(id) || []).slice(0, 6).map(x => x.name).join(', ')) || 'rien trouvé en France'} <span class="soft small">(source JustWatch)</span></p>` : ''}</div>
+  <div class="facts">${it.genres?.length ? `<p><span class="soft">Genres</span> ${esc(it.genres.join(', '))}</p>` : ''}${makers.length ? `<p><span class="soft">${it.type === 'tv' ? 'Création' : 'Réalisation'}</span> ${names(makers)}</p>` : ''}${cast.length ? `<p><span class="soft">Avec</span> ${names(cast)}</p>` : ''}${r ? `<p><span class="soft">En streaming</span> ${esc((streams.get(id) || []).slice(0, 6).map(x => x.name).join(', ')) || 'rien trouvé en France'} <span class="soft small">(source JustWatch)</span></p>${rentals.get(id)?.length ? `<p><span class="soft">À louer</span> ${esc(rentals.get(id).slice(0, 5).join(', '))}</p>` : ''}` : ''}</div>
   ${recs.length ? `<h2>Dans le même esprit</h2><div class="scroller">${recs.map(card).join('')}</div>` : ''}`;
 }
 function minutes(i) { return !i.runtime ? 0 : i.status === 'now' ? i.runtime * follow(i).done : i.type === 'movie' ? i.runtime : i.runtime * (i.seasons || []).filter(s => i.seen?.includes(s.n)).reduce((n, s) => n + s.c, 0); }
@@ -468,7 +470,7 @@ const usual = [
   ['Netflix', 8, /^netflix$/], ['Prime Video', 119, /^amazon prime video$/], ['Disney+', 337, /^disney ?(\+|plus)$/], ['Canal+', 381, /^canal ?(\+|plus)$/],
   ['HBO Max', 1899, /^(hbo )?max$/], ['Apple TV+', 350, /^apple tv ?(\+|plus)$/], ['Paramount+', 531, /^paramount ?(\+|plus)/], ['Crunchyroll', 283, /^crunchyroll$/],
 ];
-let plats = read('cine.plats', []).filter(x => Number.isInteger(x?.id)), offers = null;
+let plats = read('cine.plats', []).filter(x => Number.isInteger(x?.id)), offers = null, rent = read('cine.rent', false) === true;
 async function loadOffers() {
   const rs = await Promise.all(['movie', 'tv'].map(t => api('watch/providers/' + t, { watch_region: 'FR' }))), l = rs.flatMap(r => r.results || []);
   offers = usual.flatMap(([name, id, re]) => { const x = l.find(o => o.provider_id === id) || l.find(o => re.test(fold(o.provider_name).trim())); return x ? [{ id: x.provider_id, name, logo: x.logo_path || '' }] : []; });
@@ -480,20 +482,20 @@ async function askPlats() {
   }
   if (!box()) return;
   const kept = plats.flatMap(x => offers.filter(o => o.id === x.id).map(o => ({ id: o.id, name: o.name })));
-  if (offers.length && JSON.stringify(kept) !== JSON.stringify(plats)) { plats = kept; write('cine.plats', plats); $('#platok').disabled = !plats.length; } // un ancien choix qui n'est plus proposé ne doit pas filtrer en cachette
+  if (offers.length && JSON.stringify(kept) !== JSON.stringify(plats)) { plats = kept; write('cine.plats', plats); $('#platok').disabled = !plats.length && !rent; } // un ancien choix qui n'est plus proposé ne doit pas filtrer en cachette
   const on = o => plats.some(x => x.id === o.id);
-  box().innerHTML = `<div class="choices many plats">${offers.map(o => `<button data-act="plat" data-v="${o.id}" aria-pressed="${on(o)}">${o.logo ? `<img alt="" src="${esc(img(o.logo, 'w92'))}">` : ''}<span>${esc(o.name)}</span></button>`).join('')}</div><p class="soft small again">Disponibilités en France, fournies par JustWatch.</p>`;
+  box().innerHTML = `<div class="choices many plats">${offers.map(o => `<button data-act="plat" data-v="${o.id}" aria-pressed="${on(o)}">${o.logo ? `<img alt="" src="${esc(img(o.logo, 'w92'))}">` : ''}<span>${esc(o.name)}</span></button>`).join('')}</div><button class="rent" data-act="rent" aria-pressed="${rent}"><span><strong>Aussi à la location</strong><br><span class="small">Ajoute des titres à louer à l’unité, en plus de tes abonnements</span></span></button><p class="soft small again">Disponibilités en France, fournies par JustWatch.</p>`;
 }
 let ans = {}, step = 0, pool = null, relaxed = '', quizSeq = 0;
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const labelOf = q => q[0] === 'plat' ? (ans.plat.length ? plats.filter(x => ans.plat.includes(x.id)).map(x => x.name).join(', ') : 'Toutes plateformes') : (q[2]().find(o => o[0] === ans[q[0]]) || ['', 'Peu importe'])[1];
+const labelOf = q => q[0] === 'plat' ? ([...plats.filter(x => ans.plat.includes(x.id)).map(x => x.name), ...(ans.rent ? ['Location'] : [])].join(', ') || 'Toutes plateformes') : (q[2]().find(o => o[0] === ans[q[0]]) || ['', 'Peu importe'])[1];
 function tonight() {
   if (!key) { search(); return; }
   if (step < questions.length) {
     const q = questions[step], l = q[2](), multi = q[0] === 'plat';
     view.innerHTML = `<header class="top"><h1 id="ask" tabindex="-1">${q[1]}</h1><span class="soft">${step + 1} sur ${questions.length}</span></header>
     <div class="steps" aria-hidden="true">${questions.map((_, i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>
-    ${multi ? `<p class="soft" style="margin:-8px 0 16px">Plusieurs choix possibles. Ils seront gardés pour la prochaine fois.</p><div id="plats"><p class="soft">Chargement…</p></div><div class="stack" style="margin:16px 0"><button class="btn hot" id="platok" data-act="platok" ${plats.length ? '' : 'disabled'}>Voir les propositions</button><button class="btn" data-act="noplat">Peu importe la plateforme</button></div>` : `<div class="choices${l.length > 5 ? ' many' : ''}">${l.map(([v, t]) => `<button data-act="answer" data-v="${v}" aria-pressed="${ans[q[0]] === v}">${t}</button>`).join('')}</div>`}
+    ${multi ? `<p class="soft" style="margin:-8px 0 16px">Plusieurs choix possibles. Ils seront gardés pour la prochaine fois.</p><div id="plats"><p class="soft">Chargement…</p></div><div class="stack" style="margin:16px 0"><button class="btn hot" id="platok" data-act="platok" ${plats.length || rent ? '' : 'disabled'}>Voir les propositions</button><button class="btn" data-act="noplat">Peu importe la plateforme</button></div>` : `<div class="choices${l.length > 5 ? ' many' : ''}">${l.map(([v, t]) => `<button data-act="answer" data-v="${v}" aria-pressed="${ans[q[0]] === v}">${t}</button>`).join('')}</div>`}
     ${step ? '<button class="btn" data-act="prev">Question précédente</button>' : ''}`;
     if (multi) askPlats();
   } else if (!pool) suggest(); else drawPick();
@@ -514,14 +516,15 @@ const inWatch = () => all('watch').filter(i => {
   const [, , , re] = moods[ans.mood], y = +i.year, l = ans.len && lengths[i.type][ans.len], e = ans.era && spans[ans.era]();
   return (!ans.type || i.type === ans.type) && (ans.mood === 'surprise' || (i.genres || []).some(g => re.test(fold(g)))) && (!l || (i.runtime >= l[0] && i.runtime <= l[1])) && (!e || (y >= e[0] && y <= e[1])) && (ans.fame !== 'gem' || i.votes <= 1500) && (ans.fame !== 'sure' || i.vote >= 7);
 });
-function wish(t, drop) {
+function wish(t, drop, mode) { // mode : sub (mes abonnements), rent (location) ou any
   const m = moods[ans.mood], tv = t === 'tv', f = tv ? 'first_air_date' : 'primary_release_date', q = { include_adult: 'false', sort_by: 'popularity.desc', 'vote_average.gte': 6.3, 'vote_count.gte': tv ? 100 : 300 };
   const g = m[tv ? 2 : 1], no = [];
   if (g) q.with_genres = g;
   if (!['anim', 'famille', 'surprise'].includes(ans.mood)) no.push(16);
   if (tv) no.push(10763, 10764, 10767); // infos, téléréalité, talk-shows
   if (no.length) q.without_genres = no.join(',');
-  if (ans.plat.length) Object.assign(q, { watch_region: 'FR', with_watch_providers: ans.plat.join('|'), with_watch_monetization_types: 'flatrate|free|ads' });
+  if (mode === 'rent') Object.assign(q, { watch_region: 'FR', with_watch_monetization_types: 'rent' });
+  if (mode === 'sub') Object.assign(q, { watch_region: 'FR', with_watch_providers: ans.plat.join('|'), with_watch_monetization_types: 'flatrate|free|ads' });
   if (ans.len && drop < 1) { const [a, b] = lengths[t][ans.len]; q['with_runtime.gte'] = a; q['with_runtime.lte'] = b; }
   if (ans.era && drop < 2) { const [a, b] = spans[ans.era](); q[f + '.gte'] = a + '-01-01'; q[f + '.lte'] = b + '-12-31'; }
   if (ans.fame === 'sure') Object.assign(q, { 'vote_average.gte': 7.2, 'vote_count.gte': tv ? 500 : 3000, sort_by: 'vote_count.desc' });
@@ -534,21 +537,25 @@ async function suggest() {
   view.innerHTML = '<header class="top"><h1>Ce soir</h1></header><p class="soft">Je cherche…</p>';
   try {
     let got = [], drop = 0, mine = shuffle(inWatch());
-    if (ans.plat.length) { // ma liste À voir : seulement ce qui passe sur mes plateformes
-      const ok = await Promise.all(mine.slice(0, 15).map(i => api(`${i.type}/${i.tid}/watch/providers`).then(w => streamsOf(w).some(x => ans.plat.includes(x.id)), () => false)));
+    const modes = [...(ans.plat.length ? ['sub'] : []), ...(ans.rent ? ['rent'] : [])];
+    if (!modes.length) modes.push('any');
+    if (modes[0] !== 'any') { // ma liste À voir : seulement ce qui passe sur mes plateformes, ou se loue si je l'accepte
+      const ok = await Promise.all(mine.slice(0, 15).map(i => api(`${i.type}/${i.tid}/watch/providers`).then(w => streamsOf(w).some(x => ans.plat.includes(x.id)) || (ans.rent && rentOf(w).length > 0), () => false)));
       if (me !== quizSeq) return;
       mine = mine.slice(0, 15).filter((_, n) => ok[n]);
     }
     for (; drop < 4; drop++) {
       if ((drop === 1 && !ans.len) || (drop === 2 && !ans.era) || (drop === 3 && !ans.fame)) continue;
-      const rs = await Promise.all(types.map(async t => {
-        const q = wish(t, drop), a = await api('discover/' + t, { ...q, page: 1 }), last = Math.min(a.total_pages, 6);
+      const rs = await Promise.all(modes.flatMap(mode => types.map(t => [mode, t])).map(async ([mode, t]) => {
+        const q = wish(t, drop, mode), a = await api('discover/' + t, { ...q, page: 1 }), last = Math.min(a.total_pages, 6);
         const b = last > 1 ? await api('discover/' + t, { ...q, page: 2 + Math.floor(Math.random() * (last - 1)) }) : { results: [] };
         return shuffle([...a.results, ...b.results].map(x => ({ ...brief(x, t), overview: x.overview || '' })));
       }));
       if (me !== quizSeq) return;
       const ids = new Set(got.map(i => i.id)); // les plus fidèles aux réponses restent devant
-      for (let i = 0; i < 40; i++) for (const l of rs) if (l[i] && !items[l[i].id] && !ids.has(l[i].id)) { ids.add(l[i].id); got.push(l[i]); }
+      const turn = l => { const x = l.shift(); if (x && !items[x.id] && !ids.has(x.id)) { ids.add(x.id); got.push(x); } };
+      const main = rs.slice(0, types.length), extra = rs.slice(types.length); // deux titres sur abonnement pour un en location
+      while (rs.some(l => l.length)) { main.forEach(turn); main.forEach(turn); extra.forEach(turn); }
       if (got.length >= 5) break;
     }
     relaxed = !drop || !got.length ? '' : [ans.len && 'la durée', ans.era && drop > 1 && 'l’époque', ans.fame && drop > 2 && 'la notoriété'].filter(Boolean).join(', ');
@@ -558,13 +565,19 @@ async function suggest() {
     if (me === quizSeq && route() === 'ce-soir') view.innerHTML = `<header class="top"><h1>Ce soir</h1></header><p class="soft">${esc(e.message)}</p><br><button class="btn" data-act="retry">Réessayer</button>`;
   }
 }
+function whereText(on, mine, lent) {
+  const subs = l => 'Sur ' + l.slice(0, 3).map(x => x.name).join(', '), hire = 'À louer sur ' + lent.slice(0, 3).join(', ');
+  if (mine.length) return subs(mine);
+  if (ans.rent && lent.length) return hire;
+  return on.length ? subs(on) : lent.length ? hire : 'Pas trouvé en streaming';
+}
 function drawPick() {
   pool = pool.filter(i => items[i.id]?.status !== 'seen');
   const it = pool[0], chips = `<h2>Mes réponses</h2><div class="chips">${questions.map((q, i) => `<button data-act="edit" data-v="${i}" aria-label="Modifier : ${esc(q[1])} ${esc(labelOf(q))}">${esc(labelOf(q))}</button>`).join('')}</div><button class="btn wide again" data-act="restart">Recommencer le questionnaire</button>`;
-  if (!it) { view.innerHTML = `<header class="top"><h1>Ce soir</h1></header><p>Rien ne correspond${ans.plat.length ? ' sur tes plateformes' : ''}, ou tu as déjà tout vu. Change une réponse ci-dessous.</p>${chips}`; return; }
-  const on = streams.get(it.id), mineOn = on?.filter(x => ans.plat.includes(x.id)), shown = mineOn?.length ? mineOn : on, full = known.get(it.id)?.full ? known.get(it.id) : it, mins = full.runtime ? (it.type === 'tv' ? `épisodes de ${full.runtime} min` : `${Math.floor(full.runtime / 60)} h ${String(full.runtime % 60).padStart(2, '0')}`) : '';
+  if (!it) { view.innerHTML = `<header class="top"><h1>Ce soir</h1></header><p>Rien ne correspond${ans.plat.length ? ' sur tes plateformes' : ''}${ans.rent ? (ans.plat.length ? ' ou' : '') + ' en location' : ''}, ou tu as déjà tout vu. Change une réponse ci-dessous.</p>${chips}`; return; }
+  const on = streams.get(it.id), mineOn = on?.filter(x => ans.plat.includes(x.id)), lent = rentals.get(it.id) || [], full = known.get(it.id)?.full ? known.get(it.id) : it, mins = full.runtime ? (it.type === 'tv' ? `épisodes de ${full.runtime} min` : `${Math.floor(full.runtime / 60)} h ${String(full.runtime % 60).padStart(2, '0')}`) : '';
   view.innerHTML = `<header class="top"><h1>Ce soir</h1><span class="soft">${items[it.id]?.status === 'watch' ? 'Dans ta liste À voir' : ''}</span></header>
-  <a class="pickcard" href="#${esc(it.id)}">${poster(it, 'w500')}<div><h2>${esc(it.title)}</h2><p class="soft small">${[kind(it.type), esc(it.year), mins].filter(Boolean).join(', ')}</p><p class="pubnote"><span class="mine">${pub(it)}</span> public</p><p class="small">${shown ? (shown.length ? 'Sur ' + esc(shown.slice(0, 3).map(x => x.name).join(', ')) : 'Pas trouvé en streaming') : ''}</p></div></a>
+  <a class="pickcard" href="#${esc(it.id)}">${poster(it, 'w500')}<div><h2>${esc(it.title)}</h2><p class="soft small">${[kind(it.type), esc(it.year), mins].filter(Boolean).join(', ')}</p><p class="pubnote"><span class="mine">${pub(it)}</span> public</p><p class="small">${on ? esc(whereText(on, mineOn, lent)) : ''}</p></div></a>
   ${it.overview || full.overview ? `<p class="syn">${esc(it.overview || full.overview)}</p>` : ''}
   <div class="stack"><button class="btn hot" data-act="other" ${pool.length > 1 ? '' : 'disabled'}>Une autre idée</button><div class="two"><button class="btn" data-act="pickwatch" aria-pressed="${items[it.id]?.status === 'watch'}">À voir</button><button class="btn" data-act="pickseen">Déjà vu</button></div>${trailerBtn(it)}</div>
   ${relaxed ? `<p class="soft small again">Peu de titres correspondaient : j’ai élargi ${relaxed}.</p>` : ''}
@@ -574,7 +587,7 @@ function drawPick() {
 
 /* ---------- Sauvegarde ---------- */
 // Le fichier contient la collection et les réglages, jamais la clé TMDB.
-const settings = () => ({ name, theme: read('cine.theme', ''), plats, skip: [...skipped], nope: [...nope], deck: reached });
+const settings = () => ({ name, theme: read('cine.theme', ''), plats, rent, skip: [...skipped], nope: [...nope], deck: reached });
 let savedAt = +read('cine.saved', 0) || 0;
 const markSaved = t => { savedAt = t; write('cine.saved', t); if (['vus', 'bilan'].includes(route())) { const y = scrollY; render(); scrollTo(0, y); } };
 const unsaved = () => Object.values(items).filter(i => (i.mod || i.added || 0) > savedAt).length;
@@ -590,6 +603,7 @@ function mergeSettings(s) { // complète les réglages de ce téléphone sans re
   if (!name && typeof s.name === 'string') { name = s.name.trim().slice(0, 24); write('cine.name', name); }
   if (!read('cine.theme', '') && themes.some(t => t[0] === s.theme)) { setTheme(s.theme); write('cine.theme', s.theme); }
   if (!plats.length && Array.isArray(s.plats)) { plats = s.plats.filter(x => Number.isInteger(x?.id) && typeof x.name === 'string').map(x => ({ id: x.id, name: x.name })); write('cine.plats', plats); }
+  if (read('cine.rent', null) === null && typeof s.rent === 'boolean') { rent = s.rent; write('cine.rent', rent); }
   skipped = new Set([...skipped, ...ids(s.skip)]); write('cine.skip', [...skipped]);
   nope = new Set([...nope, ...ids(s.nope)]); write('cine.nope', [...nope]);
   reached = { ...Object.fromEntries(Object.entries(s.deck || {}).filter(([, v]) => Number.isInteger(v) && v > 0 && v <= 500)), ...reached }; write('cine.deck', reached);
@@ -597,8 +611,8 @@ function mergeSettings(s) { // complète les réglages de ce téléphone sans re
   return JSON.stringify(settings()) !== before;
 }
 function putSettings(s) { // retour exact à un état précédent
-  name = s.name; plats = s.plats; skipped = new Set(s.skip); nope = new Set(s.nope); reached = s.deck; setTheme(s.theme); deck = []; deckPage = 0; deckSeq++; loading = false;
-  for (const [k, v] of Object.entries({ name, theme: s.theme, plats, skip: s.skip, nope: s.nope, deck: reached })) write('cine.' + k, v);
+  name = s.name; plats = s.plats; rent = s.rent; skipped = new Set(s.skip); nope = new Set(s.nope); reached = s.deck; setTheme(s.theme); deck = []; deckPage = 0; deckSeq++; loading = false;
+  for (const [k, v] of Object.entries({ name, theme: s.theme, plats, rent, skip: s.skip, nope: s.nope, deck: reached })) write('cine.' + k, v);
 }
 async function exportAll() {
   const at = Date.now(), fname = `cinematheque-${today()}.json`, file = new File([JSON.stringify({ app: 'cinematheque', version: 2, date: at, items, settings: settings() }, null, 1)], fname, { type: 'application/json' });
@@ -665,8 +679,9 @@ view.addEventListener('click', e => {
     swyes() { decide('yes'); }, swno() { decide('no'); }, swlater() { decide('later'); }, swrate() { decide('yes', +v); }, undo: undoSwipe,
     reskip() { skipped = new Set(); reached = {}; past = []; write('cine.skip', []); write('cine.deck', {}); startDeck(); },
     answer() { answer(v); },
-    plat() { const n = +v, o = offers.find(x => x.id === n), had = plats.some(x => x.id === n); plats = had ? plats.filter(x => x.id !== n) : [...plats, { id: n, name: o.name }]; write('cine.plats', plats); b.setAttribute('aria-pressed', !had); $('#platok').disabled = !plats.length; },
-    platok() { answer(plats.map(x => x.id)); }, noplat() { answer([]); }, prev() { step--; render(); }, edit() { step = +v; render(); scrollTo(0, 0); },
+    plat() { const n = +v, o = offers.find(x => x.id === n), had = plats.some(x => x.id === n); plats = had ? plats.filter(x => x.id !== n) : [...plats, { id: n, name: o.name }]; write('cine.plats', plats); b.setAttribute('aria-pressed', !had); $('#platok').disabled = !plats.length && !rent; },
+    rent() { rent = !rent; write('cine.rent', rent); b.setAttribute('aria-pressed', rent); $('#platok').disabled = !plats.length && !rent; },
+    platok() { ans.rent = rent; answer(plats.map(x => x.id)); }, noplat() { ans.rent = false; answer([]); }, prev() { step--; render(); }, edit() { step = +v; render(); scrollTo(0, 0); },
     restart() { ans = {}; step = 0; pool = null; quizSeq++; render(); scrollTo(0, 0); },
     other() { pool.push(pool.shift()); drawPick(); scrollTo(0, 0); },
     pickwatch() { const q = pool[0].id; if (items[q]?.status === 'watch') drop(q); else { put(q, { status: 'watch' }); render(); toast('Ajouté à À voir'); } },
