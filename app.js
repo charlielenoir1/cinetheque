@@ -57,7 +57,9 @@ async function details(id) {
   if (type === 'movie') it.runtime = r.runtime || 0;
   else {
     it.runtime = r.episode_run_time?.[0] || r.last_episode_to_air?.runtime || 0;
-    it.seasons = (r.seasons || []).filter(s => s.season_number > 0 && s.air_date && s.air_date <= today()).map(s => ({ n: s.season_number, c: s.episode_count || 0 }));
+    it.seasons = (r.seasons || []).filter(s => s.season_number > 0 && s.air_date && s.air_date <= today()).map(s => ({ n: s.season_number, c: s.episode_count || 0 })).sort((a, b) => a.n - b.n);
+    const ep = x => x?.season_number > 0 ? { s: x.season_number, e: x.episode_number, d: x.air_date || '' } : null;
+    it.last = ep(r.last_episode_to_air); it.next = ep(r.next_episode_to_air); it.ended = ['Ended', 'Canceled'].includes(r.status); it.chk = Date.now();
   }
   known.set(id, it); streams.set(id, streamsOf(r['watch/providers']));
   if (items[id]) { // rafraîchit la note moyenne sans toucher aux données perso
@@ -78,8 +80,47 @@ function put(id, change) {
   const was = base.status;
   items[id] = { ...base, ...change, mod: Date.now() };
   const it = items[id];
-  if (it.status === 'seen' && was !== 'seen') { it.added = Date.now(); if (it.type === 'tv' && !it.seen?.length) it.seen = (it.seasons || []).map(s => s.n); }
+  if (it.status === 'seen' && was !== 'seen') { it.added = Date.now(); if (it.type === 'tv' && (was === 'now' || !it.seen?.length)) it.seen = (it.seasons || []).map(s => s.n); }
+  if (it.status === 'now' && was !== 'now' && !it.at) { // une série déjà vue reprend après sa dernière saison cochée
+    const s = was === 'seen' && it.seasons?.filter(x => it.seen?.includes(x.n)).at(-1);
+    it.at = s ? { s: s.n, e: s.c } : { s: it.seasons?.[0]?.n || 1, e: 0 };
+  }
   save();
+}
+/* ---------- Séries en cours ---------- */
+// at : dernier épisode vu. Seuls les épisodes déjà diffusés comptent.
+function aired(it) {
+  const lim = it.next?.d && it.next.d <= today() ? it.next : it.last;
+  return (it.seasons || []).filter(s => !lim || s.n <= lim.s).map(s => ({ n: s.n, c: lim && s.n === lim.s ? Math.min(s.c || lim.e, lim.e) : s.c })).filter(s => s.c > 0);
+}
+function follow(it) {
+  const l = aired(it), at = it.at || { s: 1, e: 0 }, cur = l.find(s => s.n === at.s);
+  const done = l.reduce((n, s) => n + (s.n < at.s ? s.c : s.n === at.s ? Math.min(at.e, s.c) : 0), 0), total = l.reduce((n, s) => n + s.c, 0);
+  const after = l.find(s => s.n > at.s), next = cur && at.e < cur.c ? { s: at.s, e: at.e + 1 } : after ? { s: after.n, e: 1 } : null;
+  return { l, at, done, total, next };
+}
+const epName = x => `S${x.s} É${x.e}`;
+const day = d => new Date(d + 'T00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', ...(d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) });
+function followText(it) {
+  const f = follow(it);
+  if (!it.full) return 'Épisodes en cours de chargement';
+  if (f.next) return `Prochain : ${epName(f.next)}, encore ${plural(f.total - f.done, 'épisode')}`;
+  if (it.next?.d > today()) return `À jour. ${epName(it.next)} le ${day(it.next.d)}`;
+  return it.ended ? 'Terminée' : 'À jour, pas de date annoncée';
+}
+const bar = it => { const f = follow(it); return `<span class="prog" role="img" aria-label="${f.done} sur ${f.total} épisodes"><i style="width:${f.total ? f.done / f.total * 100 : 0}%"></i></span>`; };
+function setAt(id, at) {
+  const old = { ...items[id] };
+  put(id, { at });
+  const it = items[id], f = follow(it), back = () => { items[id] = old; save(); render(); };
+  if (!f.next && f.total && it.ended) { put(id, { status: 'seen' }); render(); toast('Série terminée, rangée dans Vus', 'Annuler', back); return; }
+  render(); toast(at.e ? `Vu jusqu’à ${epName(at)}` : 'Remis au début', 'Annuler', back);
+}
+async function refreshNow() { // nouveaux épisodes et dates, deux fois par jour au plus
+  if (!key) return;
+  let n = 0;
+  for (const it of all('now').filter(i => !i.chk || Date.now() - i.chk > 432e5).slice(0, 30)) { try { await details(it.id); n++; } catch { break; } }
+  if (n && route() === 'a-voir' && document.activeElement?.id !== 'filter') render();
 }
 function drop(id) {
   const old = items[id];
@@ -116,13 +157,16 @@ const sorts = {
 const all = status => Object.values(items).filter(i => i.status === status);
 function library(status) {
   const list = all(status), seen = status === 'seen';
+  const now = seen ? [] : all('now').sort((a, b) => !!follow(b).next - !!follow(a).next || (b.mod || 0) - (a.mod || 0));
+  const nowHtml = now.length ? `<header class="top"><h1>En cours</h1><span class="soft">${plural(now.length, 'série')}</span></header>${now.map(i => { const f = follow(i); return `<div class="row now"><a href="#${esc(i.id)}">${poster(i, 'w185')}<div><strong>${esc(i.title)}</strong><span class="soft small">${esc(followText(i))}</span>${bar(i)}</div></a>${f.next ? `<button class="btn hot" data-act="ep" data-id="${esc(i.id)}" aria-label="${esc(i.title)} : ${epName(f.next)} vu">${epName(f.next)} vu</button>` : ''}</div>`; }).join('')}<div class="gap"></div>` : '';
+  if (!list.length && now.length) { view.innerHTML = nowHtml + '<header class="top"><h1>À voir</h1></header><p class="soft" style="margin-bottom:16px">Rien au programme pour l’instant.</p><a class="btn" href="#chercher">Chercher un titre</a>'; return; }
   if (!list.length) {
     view.innerHTML = `<div class="empty">${screenArt}<h1>${seen ? 'La séance commence' : 'Rien au programme'}</h1><p>${seen ? 'Fais défiler les titres connus et garde ceux que tu as déjà vus.' : 'Garde ici les films et séries que tu veux voir plus tard.'}</p><a class="btn hot" href="#${seen ? 'swipe">Trier en glissant les affiches' : 'chercher">Chercher un titre'}</a></div>`;
     return;
   }
   const genres = [...new Set(list.flatMap(i => i.genres || []))].sort((a, b) => a.localeCompare(b, 'fr'));
   const g = genres.includes(prefs.genre) ? prefs.genre : '';
-  view.innerHTML = `<header class="top"><h1>${seen ? 'Déjà vus' : 'À voir'}</h1><span class="soft" id="count"></span></header>
+  view.innerHTML = `${nowHtml}<header class="top"><h1>${seen ? 'Déjà vus' : 'À voir'}</h1><span class="soft" id="count"></span></header>
   <div class="tools"><input class="field" id="filter" type="search" placeholder="Filtrer par titre" aria-label="Filtrer par titre" value="${esc(filter)}">${segs()}
   <div class="two"><select class="field" id="sort" aria-label="Trier par">${Object.entries(sorts).map(([k, [l]]) => `<option value="${k}"${k === prefs.sort ? ' selected' : ''}>${l}</option>`).join('')}</select>
   <select class="field" id="genre" aria-label="Genre"><option value="">Tous les genres</option>${genres.map(x => `<option${x === g ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div></div><div id="list"></div>`;
@@ -136,7 +180,8 @@ function fill(status, g = $('#genre').value) {
 const keyForm = () => `<form id="keyform"><label for="key">Clé API TMDB</label><input class="field" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Colle ta clé ici"><p class="soft small" style="margin:8px 0 14px">Gratuite : crée un compte sur <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a>, puis Paramètres, API. Elle reste sur ce téléphone.</p><button class="btn hot wide">Enregistrer la clé</button></form>`;
 function search() {
   if (!key) { view.innerHTML = `<div class="empty">${screenArt}<h1>Branche le catalogue</h1><p>Les affiches et les notes du public viennent de TMDB. Il faut une clé, une seule fois.</p></div>${keyForm()}`; return; }
-  view.innerHTML = `<header class="top"><h1>Chercher</h1></header><div class="tools"><input class="field" id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Titre d’un film ou d’une série" aria-label="Titre d’un film ou d’une série" value="${esc(query)}"><a class="btn hot wide" href="#swipe">Trier en glissant les affiches</a></div><div id="list"></div>`;
+  view.innerHTML = `<header class="top"><h1>Chercher</h1></header><div class="tools"><input class="field" id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Titre d’un film ou d’une série" aria-label="Titre d’un film ou d’une série" value="${esc(query)}"><a class="btn hot wide" href="#swipe">Trier en glissant les affiches</a></div><div id="foryou"></div><div id="list"></div>`;
+  fyStrip();
   if (found.length) results(); else run();
 }
 function results() {
@@ -176,7 +221,7 @@ async function detail(id) {
   }
 }
 function sheet(id) {
-  const it = items[id] || known.get(id), r = loaded.get(id), s = it.status === 'seen';
+  const it = items[id] || known.get(id), r = loaded.get(id), s = it.status === 'seen', now = it.status === 'now', f = now && follow(it);
   const names = l => l.map(p => esc(p.name)).join(', ');
   const makers = r ? (it.type === 'tv' ? r.created_by || [] : (r.credits?.crew || []).filter(c => c.job === 'Director')) : [];
   const cast = r?.credits?.cast?.slice(0, 6) || [];
@@ -185,21 +230,22 @@ function sheet(id) {
   view.innerHTML = `<div class="hero"><button class="back" data-act="back" aria-label="Retour"><svg viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button>${r?.backdrop_path ? `<img alt="" src="${esc(img(r.backdrop_path, 'w780'))}">` : ''}</div>
   <div class="head">${poster(it)}<div><h1>${esc(it.title)}</h1><p class="soft small">${[kind(it.type), esc(it.year), len].filter(Boolean).join(', ')}</p></div></div>
   <div class="score"><div><span class="big">${it.rating || '–'}</span> <span class="soft">/ 10</span><br>Ma note</div><div><span class="big">${pub(it)}</span> <span class="soft">/ 10</span><br>Public<span class="soft small"> ${it.votes ? `(${it.votes.toLocaleString('fr-FR')} votes)` : ''}</span></div></div>
-  <div class="acts"><button class="btn" data-act="seen" aria-pressed="${s}">Déjà vu</button><button class="btn" data-act="watch" aria-pressed="${it.status === 'watch'}">À voir</button><button class="btn" data-act="fav" aria-pressed="${!!it.fav}" aria-label="Coup de cœur"><svg viewBox="0 0 24 24"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg></button></div>
+  <div class="acts${it.type === 'tv' ? ' four' : ''}"><button class="btn" data-act="seen" aria-pressed="${s}">Déjà vu</button>${it.type === 'tv' ? `<button class="btn" data-act="now" aria-pressed="${now}">En cours</button>` : ''}<button class="btn" data-act="watch" aria-pressed="${it.status === 'watch'}">À voir</button><button class="btn" data-act="fav" aria-pressed="${!!it.fav}" aria-label="Coup de cœur"><svg viewBox="0 0 24 24"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg></button></div>
+  ${now ? `<h2>Où j’en suis</h2><p class="soft">${esc(followText(it))}</p>${bar(it)}${f.next ? `<button class="btn hot wide" data-act="ep" data-id="${esc(id)}">${epName(f.next)} vu</button>` : ''}${f.l.length ? `<div class="two" style="margin-top:10px"><select class="field" id="atS" aria-label="Saison">${f.l.map(x => `<option value="${x.n}"${x.n === f.at.s ? ' selected' : ''}>Saison ${x.n}</option>`).join('')}</select><select class="field" id="atE" aria-label="Dernier épisode vu">${Array.from({ length: (f.l.find(x => x.n === f.at.s)?.c || 0) + 1 }, (_, i) => `<option value="${i}"${i === f.at.e ? ' selected' : ''}>${i ? 'Épisode ' + i + ' vu' : 'Pas commencée'}</option>`).join('')}</select></div>` : ''}` : ''}
   <h2>Noter</h2><div class="seats" role="group" aria-label="Ma note sur 10">${Array.from({ length: 10 }, (_, i) => `<button data-act="rate" data-v="${i + 1}" class="${i < (it.rating || 0) ? 'on' : ''}" aria-pressed="${it.rating === i + 1}">${i + 1}</button>`).join('')}</div>
   ${s ? `${it.seasons?.length ? `<h2>Saisons vues</h2><div class="chips">${it.seasons.map(x => `<button data-act="season" data-v="${x.n}" aria-pressed="${!!it.seen?.includes(x.n)}" aria-label="Saison ${x.n}">S${x.n}</button>`).join('')}</div>` : ''}
-  <label for="date">Vu le</label><div class="two"><input class="field" type="date" id="date" max="${today()}" value="${esc(it.date)}"><button class="btn" data-act="today">Aujourd’hui</button></div>
-  <label for="note">Mon avis</label><textarea class="field" id="note" placeholder="Ce que j’en ai pensé">${esc(it.note)}</textarea>` : ''}
+  <label for="date">Vu le</label><div class="two"><input class="field" type="date" id="date" max="${today()}" value="${esc(it.date)}"><button class="btn" data-act="today">Aujourd’hui</button></div>` : ''}
+  ${s || now ? `<label for="note">Mon avis</label><textarea class="field" id="note" placeholder="Ce que j’en ai pensé">${esc(it.note)}</textarea>` : ''}
   ${r?.overview ? `<h2>Synopsis</h2><p>${esc(r.overview)}</p>` : ''}
   <div class="facts">${it.genres?.length ? `<p><span class="soft">Genres</span> ${esc(it.genres.join(', '))}</p>` : ''}${makers.length ? `<p><span class="soft">${it.type === 'tv' ? 'Création' : 'Réalisation'}</span> ${names(makers)}</p>` : ''}${cast.length ? `<p><span class="soft">Avec</span> ${names(cast)}</p>` : ''}${r ? `<p><span class="soft">En streaming</span> ${esc((streams.get(id) || []).slice(0, 6).map(x => x.name).join(', ')) || 'rien trouvé en France'} <span class="soft small">(source JustWatch)</span></p>` : ''}</div>
   ${recs.length ? `<h2>Dans le même esprit</h2><div class="scroller">${recs.map(card).join('')}</div>` : ''}`;
 }
-function minutes(i) { return !i.runtime ? 0 : i.type === 'movie' ? i.runtime : i.runtime * (i.seasons || []).filter(s => i.seen?.includes(s.n)).reduce((n, s) => n + s.c, 0); }
+function minutes(i) { return !i.runtime ? 0 : i.status === 'now' ? i.runtime * follow(i).done : i.type === 'movie' ? i.runtime : i.runtime * (i.seasons || []).filter(s => i.seen?.includes(s.n)).reduce((n, s) => n + s.c, 0); }
 function stats() {
   const l = all('seen'), rated = l.filter(i => i.rating), both = rated.filter(i => i.votes), films = l.filter(i => i.type === 'movie').length;
   let h = '<header class="top"><h1>Bilan</h1></header>';
   if (l.length) {
-    const hours = Math.round(l.reduce((n, i) => n + minutes(i), 0) / 60), gap = both.length ? mean(both.map(i => i.rating - i.vote)) : 0;
+    const hours = Math.round([...l, ...all('now')].reduce((n, i) => n + minutes(i), 0) / 60), gap = both.length ? mean(both.map(i => i.rating - i.vote)) : 0;
     h += `<div class="figs"><div class="lead"><span class="big">${hours.toLocaleString('fr-FR')} h</span><br>passées devant l’écran, environ</div><div><span class="big">${films}</span><br>${films > 1 ? 'films vus' : 'film vu'}</div><div><span class="big">${l.length - films}</span><br>${l.length - films > 1 ? 'séries vues' : 'série vue'}</div>
     ${rated.length ? `<div><span class="big">${dec(mean(rated.map(i => i.rating)))}</span><br>ma moyenne</div>` : ''}${both.length ? `<div><span class="big">${dec(mean(both.map(i => i.vote)))}</span><br>le public, mêmes titres</div>` : ''}</div>`;
     if (rated.length) {
@@ -329,6 +375,60 @@ addEventListener('keydown', e => {
   const d = { ArrowRight: 'yes', ArrowLeft: 'no', ArrowUp: 'later' }[e.key];
   if (d) { e.preventDefault(); decide(d); $('.swipe')?.focus({ preventScroll: true }); }
 });
+
+/* ---------- Pour toi ---------- */
+// Part des titres bien notés, croise leurs recommandations TMDB, puis pondère par les genres aimés ou non.
+let forYou = read('cine.foryou', null), nope = new Set(read('cine.nope', [])), fyBusy = null;
+const loved = () => Object.values(items).filter(i => i.status !== 'watch' && (i.rating >= 7 || (i.fav && !i.rating)));
+const fyFresh = () => forYou?.day === today() && Math.abs(forYou.n - loved().length) < 3;
+const fyList = () => (forYou?.list || []).filter(i => !items[i.id] && !nope.has(i.id));
+async function makeForYou() {
+  const base = loved(), power = i => (i.rating || 8) - 6 + (i.fav ? 1.5 : 0);
+  const seeds = base.map(i => [i, power(i) + Math.random() * 2]).sort((a, b) => b[1] - a[1]).slice(0, 10).map(x => x[0]);
+  const names = {};
+  for (const g of (await Promise.all(['movie', 'tv'].map(t => api(`genre/${t}/list`)))).flatMap(r => r.genres || [])) names[g.id] = g.name;
+  const rated = Object.values(items).filter(i => i.rating), avg = rated.length ? mean(rated.map(i => i.rating)) : 7, by = {};
+  for (const i of rated) for (const g of i.genres || []) (by[g] ??= []).push(i.rating - avg);
+  const taste = g => { const l = by[g]; return l ? l.reduce((a, n) => a + n, 0) / (l.length + 3) : 0; }; // prudent quand un genre a peu de notes
+  const rs = await Promise.all(seeds.map(i => api(`${i.type}/${i.tid}/recommendations`))), m = new Map();
+  rs.forEach((r, n) => (r.results || []).forEach((x, rank) => {
+    const type = x.media_type || seeds[n].type;
+    if (!['movie', 'tv'].includes(type) || (x.vote_count || 0) < 50 || x.vote_average < 6) return;
+    const it = brief(x, type), pts = power(seeds[n]) / (1 + rank / 12), e = m.get(it.id) || { it, pts: 0, why: [], g: x.genre_ids || [] };
+    e.pts += pts; e.why.push([pts, seeds[n].id]); m.set(it.id, e);
+  }));
+  const list = [...m.values()].filter(e => !items[e.it.id] && !nope.has(e.it.id)).map(e => ({ ...e.it, full: undefined, why: e.why.sort((a, b) => b[0] - a[0]).slice(0, 2).map(w => w[1]), pts: e.pts + (e.g.length ? mean(e.g.map(g => taste(names[g]))) * 2 : 0) + (e.it.vote - 7) * .5 })).sort((a, b) => b.pts - a.pts).slice(0, 40);
+  forYou = { day: today(), n: base.length, list }; write('cine.foryou', forYou);
+}
+function getForYou(force) {
+  if (!force && fyFresh()) return Promise.resolve();
+  return fyBusy ??= makeForYou().finally(() => { fyBusy = null; });
+}
+const whyText = i => {
+  const w = i.why.map(id => items[id]).filter(Boolean);
+  if (!w.length) return 'Dans tes goûts';
+  const one = x => x.rating ? `mis ${x.rating} à «\u00a0${x.title}\u00a0»` : `aimé «\u00a0${x.title}\u00a0»`;
+  return 'Parce que tu as ' + w.map(one).join(' et ');
+};
+const fyKnow = l => l.forEach(i => { if (!known.has(i.id)) known.set(i.id, { ...i }); });
+async function fyStrip() { // bandeau dans Chercher
+  const box = $('#foryou'); if (!box) return;
+  if (query.trim() || loved().length < 3) { box.innerHTML = ''; return; }
+  try { await getForYou(); } catch { return; }
+  const b = $('#foryou'), l = fyList(); if (!b || query.trim() || !l.length) return;
+  fyKnow(l);
+  b.innerHTML = `<header class="top"><h2 style="margin:0">Pour toi</h2><a href="#pour-toi">Voir tout</a></header><div class="scroller">${l.slice(0, 12).map(card).join('')}</div><div class="gap"></div>`;
+}
+async function forYouPage(force) {
+  if (!key) { search(); return; }
+  const top = '<header class="top"><h1>Pour toi</h1></header>', n = loved().length;
+  if (n < 3) { view.innerHTML = `${top}<p class="soft" style="margin-bottom:16px">Il me faut au moins 3 titres notés 7 ou plus pour cerner tes goûts. Tu en as ${n}.</p><a class="btn hot wide" href="#swipe">Trier et noter des titres</a>`; return; }
+  if (force || !fyFresh()) view.innerHTML = `${top}<p class="soft">Je croise tes notes…</p>`;
+  try { await getForYou(force); } catch (e) { if (route() === 'pour-toi') view.innerHTML = `${top}<p class="soft">${esc(e.message)}</p><br><button class="btn" data-act="retry">Réessayer</button>`; return; }
+  if (route() !== 'pour-toi') return;
+  const l = fyList(); fyKnow(l);
+  view.innerHTML = `${top}<p class="soft" style="margin-bottom:10px">D’après tes titres les mieux notés. La sélection change chaque jour.</p>${l.map(i => `<div class="row fy"><a href="#${esc(i.id)}">${poster(i, 'w185')}<div><strong>${esc(i.title)}</strong><span class="soft small">${kind(i.type)}${i.year ? ', ' + esc(i.year) : ''}, public ${pub(i)}</span><span class="why">${esc(whyText(i))}</span></div></a><div class="stack"><button class="btn" data-act="fywatch" data-id="${esc(i.id)}" aria-label="${esc(i.title)} : à voir">À voir</button><button class="btn" data-act="fyno" data-id="${esc(i.id)}" aria-label="${esc(i.title)} : pas pour moi">Non</button></div></div>`).join('') || '<p>Tu as fait le tour pour aujourd’hui.</p>'}<button class="btn wide again" data-act="fynew">Autre sélection</button>`;
+}
 
 /* ---------- Ce soir : questionnaire ---------- */
 // Pour chaque envie : genres TMDB des films, des séries (null : n'existe pas côté séries), et noms français pour la liste À voir.
@@ -467,9 +567,9 @@ async function exportAll() {
 }
 const str = v => typeof v === 'string' ? v : '', num = v => Number.isFinite(v) ? v : 0;
 function clean(i) { // n'accepte d'un fichier que des champs bien formés
-  if (!i || !['movie', 'tv'].includes(i.type) || !Number.isInteger(i.tid) || !['seen', 'watch'].includes(i.status)) return null;
+  if (!i || !['movie', 'tv'].includes(i.type) || !Number.isInteger(i.tid) || !['seen', 'watch', 'now'].includes(i.status) || (i.status === 'now' && i.type !== 'tv')) return null;
   const o = { id: i.type + '-' + i.tid, type: i.type, tid: i.tid, title: str(i.title) || 'Sans titre', year: str(i.year), poster: /^\/[\w.-]+$/.test(i.poster) ? i.poster : '', vote: num(i.vote), votes: num(i.votes), status: i.status, rating: Math.min(10, Math.max(0, Math.round(num(i.rating)))), date: /^\d{4}-\d\d-\d\d$/.test(i.date) ? i.date : '', note: str(i.note), fav: !!i.fav, added: num(i.added), mod: num(i.mod), runtime: num(i.runtime), full: !!i.full, genres: (Array.isArray(i.genres) ? i.genres : []).filter(str) };
-  if (i.type === 'tv') { o.seasons = (Array.isArray(i.seasons) ? i.seasons : []).map(s => ({ n: num(s?.n), c: num(s?.c) })); o.seen = (Array.isArray(i.seen) ? i.seen : []).filter(Number.isInteger); }
+  if (i.type === 'tv') { o.seasons = (Array.isArray(i.seasons) ? i.seasons : []).map(s => ({ n: num(s?.n), c: num(s?.c) })); o.seen = (Array.isArray(i.seen) ? i.seen : []).filter(Number.isInteger); const ep = x => x && Number.isInteger(x.s) && Number.isInteger(x.e) ? { s: x.s, e: x.e, d: /^\d{4}-\d\d-\d\d$/.test(x.d) ? x.d : '' } : null; o.last = ep(i.last); o.next = ep(i.next); o.ended = !!i.ended; if (ep(i.at)) o.at = { s: i.at.s, e: i.at.e }; }
   return o;
 }
 async function importAll(f) {
@@ -482,12 +582,12 @@ async function importAll(f) {
 }
 
 /* ---------- Navigation et actions ---------- */
-const route = () => { const h = location.hash.slice(1); return /^(movie|tv)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe', 'ce-soir'].includes(h) ? h : 'vus'; };
+const route = () => { const h = location.hash.slice(1); return /^(movie|tv)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe', 'ce-soir', 'pour-toi'].includes(h) ? h : 'vus'; };
 const pos = {}; let cur = '', tab = 'vus', depth = 0;
 function render() {
   const r = route();
-  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else if (r === 'ce-soir') tonight(); else detail(r);
-  if (r === 'swipe') tab = 'chercher'; else if (!/^(movie|tv)-/.test(r)) tab = r;
+  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else if (r === 'ce-soir') tonight(); else if (r === 'pour-toi') forYouPage(); else detail(r);
+  if (r === 'swipe' || r === 'pour-toi') tab = 'chercher'; else if (!/^(movie|tv)-/.test(r)) tab = r;
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 history.scrollRestoration = 'manual';
@@ -509,8 +609,10 @@ view.addEventListener('click', e => {
     },
     seen() { it?.status === 'seen' ? drop(id) : (put(id, { status: 'seen' }), render()); },
     watch() { it?.status === 'watch' ? drop(id) : change(id, { status: 'watch' }); },
+    now() { it?.status === 'now' ? drop(id) : (put(id, { status: 'now' }), render()); },
+    ep() { const q = b.dataset.id, n = follow(items[q]).next; if (n) setAt(q, n); },
     fav() { put(id, { status: it?.status || 'seen', fav: !it?.fav }); render(); },
-    rate() { const n = +v; put(id, { status: 'seen', rating: it?.rating === n ? 0 : n }); render(); view.querySelector(`[data-act=rate][data-v="${n}"]`)?.focus({ preventScroll: true }); },
+    rate() { const n = +v; put(id, { status: it?.status === 'now' ? 'now' : 'seen', rating: it?.rating === n ? 0 : n }); render(); view.querySelector(`[data-act=rate][data-v="${n}"]`)?.focus({ preventScroll: true }); },
     season() { const n = +v, s = it.seen || []; put(id, { seen: s.includes(n) ? s.filter(x => x !== n) : [...s, n] }); render(); },
     today() { put(id, { date: today() }); render(); },
     swyes() { decide('yes'); }, swno() { decide('no'); }, swlater() { decide('later'); }, swrate() { decide('yes', +v); }, undo: undoSwipe,
@@ -522,6 +624,9 @@ view.addEventListener('click', e => {
     other() { pool.push(pool.shift()); drawPick(); scrollTo(0, 0); },
     pickwatch() { const q = pool[0].id; if (items[q]?.status === 'watch') drop(q); else { put(q, { status: 'watch' }); render(); toast('Ajouté à À voir'); } },
     pickseen() { const p = pool[0], old = items[p.id]; put(p.id, { status: 'seen' }); details(p.id).catch(() => {}); render(); scrollTo(0, 0); toast('Ajouté aux titres vus', 'Annuler', () => { if (old) items[p.id] = old; else delete items[p.id]; save(); if (pool) pool.unshift(p); render(); }); },
+    fynew() { forYouPage(true); scrollTo(0, 0); },
+    fywatch() { const q = b.dataset.id; put(q, { status: 'watch' }); details(q).catch(() => {}); render(); toast('Ajouté à À voir', 'Annuler', () => { delete items[q]; save(); render(); }); },
+    fyno() { const q = b.dataset.id, keep = () => write('cine.nope', [...nope]); nope.add(q); keep(); render(); toast('Ce titre ne sera plus proposé', 'Annuler', () => { nope.delete(q); keep(); render(); }); },
     theme() { setTheme(v); write('cine.theme', theme); b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
     export: exportAll,
     import() { $('#file').click(); },
@@ -534,7 +639,7 @@ let qT;
 view.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'filter') { filter = t.value; fill(status()); }
-  if (t.id === 'q') { query = t.value; clearTimeout(qT); qT = setTimeout(() => run(), 350); }
+  if (t.id === 'q') { query = t.value; if (query.trim()) $('#foryou').innerHTML = ''; else fyStrip(); clearTimeout(qT); qT = setTimeout(() => run(), 350); }
   if (t.id === 'myname') { name = t.value.trim(); write('cine.name', name); }
   if (t.id === 'note' && items[route()]) put(route(), { note: t.value });
 });
@@ -543,6 +648,8 @@ view.addEventListener('change', e => {
   if (t.id === 'sort' || t.id === 'genre') { prefs[t.id] = t.value; write('cine.prefs', prefs); fill(status()); }
   if (['dtype', 'decade', 'country'].includes(t.id)) { prefs[t.id] = t.value; write('cine.prefs', prefs); startDeck(); }
   if (t.id === 'date' && items[route()]) put(route(), { date: t.value });
+  if (t.id === 'atS') setAt(route(), { s: +t.value, e: 0 });
+  if (t.id === 'atE') setAt(route(), { s: +$('#atS').value, e: +t.value });
   if (t.id === 'file' && t.files[0]) { importAll(t.files[0]); t.value = ''; }
 });
 view.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true); // sans affiche : le titre dessous apparaît
@@ -582,7 +689,7 @@ function welcome() {
   });
 }
 
-cur = route(); render(); welcome(); complete();
+cur = route(); render(); welcome(); complete().then(refreshNow);
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }

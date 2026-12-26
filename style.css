@@ -136,3 +136,8 @@ header.top>.soft{white-space:nowrap;flex:none}
 .themes button::before{content:"";width:54px;height:16px;border-radius:99px;background:var(--h)}
 .themes [aria-pressed=true]{box-shadow:inset 0 0 0 3px var(--h)}.themes [aria-pressed=true]::after{content:"Actif";position:absolute;right:16px;top:11px;font-size:14px}
 .themes button:first-child{grid-column:1/-1}
+
+.acts.four{grid-template-columns:repeat(3,1fr) 48px;gap:7px}.acts.four .btn{padding:0 2px;font-size:15px}
+.prog{display:block;height:6px;border-radius:9px;background:var(--seat2);overflow:hidden;margin:9px 0}.prog i{display:block;height:100%;background:var(--hot);border-radius:9px}
+.prog+.btn{margin-top:8px}.row.now .btn{padding:0 13px;font-size:15px;white-space:nowrap}.gap{height:34px}
+.row.fy{align-items:start;padding:12px 0}.row.fy .btn{padding:0 14px;font-size:15px;min-height:44px}.why{display:block;font-size:14px;line-height:1.35;margin-top:5px}
