@@ -312,6 +312,106 @@ addEventListener('keydown', e => {
   if (d) { e.preventDefault(); decide(d); $('.swipe')?.focus({ preventScroll: true }); }
 });
 
+/* ---------- Ce soir : questionnaire ---------- */
+// Pour chaque envie : genres TMDB des films, des séries (null : n'existe pas côté séries), et noms français pour la liste À voir.
+const moods = {
+  rire: ['Rire', '35', '35', /comedie/], suspense: ['Suspense, enquête', '53|9648|80', '9648|80', /thriller|mystere|crime/],
+  action: ['Action, aventure', '28|12', '10759', /action|aventure/], ailleurs: ['Science-fiction, fantastique', '878|14', '10765', /science|fantastique/],
+  drame: ['Une histoire forte', '18', '18', /drame/], romance: ['Romance', '10749', null, /romance/], peur: ['Me faire peur', '27', null, /horreur/],
+  anim: ['Animation', '16', '16', /animation/], famille: ['En famille', '10751', '10751|10762', /familial|kids/], docu: ['Documentaire', '99', '99', /documentaire/],
+  surprise: ['Surprends-moi', '', '', /./],
+};
+const yearNow = () => new Date().getFullYear();
+const spans = { recent: () => [yearNow() - 4, yearNow()], y2k: () => [2000, 2019], old: () => [1900, 1999] };
+const lengths = { movie: { court: [40, 100], moyen: [100, 130], long: [130, 400] }, tv: { court: [5, 35], moyen: [36, 200], long: [36, 200] } };
+const questions = [
+  ['type', 'Film ou série ?', () => [['movie', 'Un film'], ['tv', 'Une série'], ['', 'Peu importe']]],
+  ['mood', 'Envie de quoi ?', () => Object.entries(moods).filter(([, m]) => ans.type !== 'tv' || m[2] !== null).map(([k, m]) => [k, m[0]])],
+  ['len', 'Combien de temps ?', () => ans.type === 'movie' ? [['court', 'Moins de 1 h 40'], ['moyen', 'Environ 2 h'], ['long', 'Plus de 2 h 10'], ['', 'Peu importe']] : ans.type === 'tv' ? [['court', 'Épisodes courts, 35 min maximum'], ['long', 'Épisodes plus longs'], ['', 'Peu importe']] : [['court', 'Plutôt court'], ['long', 'J’ai tout mon temps'], ['', 'Peu importe']]],
+  ['era', 'De quelle époque ?', () => [['recent', 'Récent, moins de 5 ans'], ['y2k', 'Années 2000 et 2010'], ['old', 'Avant 2000'], ['', 'Peu importe']]],
+  ['fame', 'Valeur sûre ou découverte ?', () => [['sure', 'Une valeur sûre'], ['gem', 'Une pépite peu connue'], ['', 'Les deux me vont']]],
+];
+let ans = {}, step = 0, pool = null, relaxed = '', quizSeq = 0;
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const labelOf = q => (q[2]().find(o => o[0] === ans[q[0]]) || ['', 'Peu importe'])[1];
+function tonight() {
+  if (!key) { search(); return; }
+  if (step < questions.length) {
+    const q = questions[step], l = q[2]();
+    view.innerHTML = `<header class="top"><h1 id="ask" tabindex="-1">${q[1]}</h1><span class="soft">${step + 1} sur ${questions.length}</span></header>
+    <div class="steps" aria-hidden="true">${questions.map((_, i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="choices${l.length > 5 ? ' many' : ''}">${l.map(([v, t]) => `<button data-act="answer" data-v="${v}" aria-pressed="${ans[q[0]] === v}">${t}</button>`).join('')}</div>
+    ${step ? '<button class="btn" data-act="prev">Question précédente</button>' : ''}`;
+  } else if (!pool) suggest(); else drawPick();
+}
+function answer(v) {
+  const name = questions[step][0], editing = ans.done;
+  ans[name] = v; pool = null;
+  if (name === 'type') { // les réponses suivantes doivent rester possibles
+    if (v === 'tv' && ans.mood && moods[ans.mood][2] === null) delete ans.mood;
+    if (ans.len && !questions[2][2]().some(o => o[0] === ans.len)) delete ans.len;
+  }
+  const missing = questions.findIndex(q => ans[q[0]] === undefined);
+  step = missing < 0 ? questions.length : editing ? missing : step + 1;
+  if (missing < 0) ans.done = true;
+  render(); scrollTo(0, 0); $('#ask')?.focus({ preventScroll: true });
+}
+const inWatch = () => all('watch').filter(i => {
+  const [, , , re] = moods[ans.mood], y = +i.year, l = ans.len && lengths[i.type][ans.len], e = ans.era && spans[ans.era]();
+  return (!ans.type || i.type === ans.type) && (ans.mood === 'surprise' || (i.genres || []).some(g => re.test(fold(g)))) && (!l || (i.runtime >= l[0] && i.runtime <= l[1])) && (!e || (y >= e[0] && y <= e[1])) && (ans.fame !== 'gem' || i.votes <= 1500) && (ans.fame !== 'sure' || i.vote >= 7);
+});
+function wish(t, drop) {
+  const m = moods[ans.mood], tv = t === 'tv', f = tv ? 'first_air_date' : 'primary_release_date', q = { include_adult: 'false', sort_by: 'popularity.desc', 'vote_average.gte': 6.3, 'vote_count.gte': tv ? 100 : 300 };
+  const g = m[tv ? 2 : 1], no = [];
+  if (g) q.with_genres = g;
+  if (!['anim', 'famille', 'surprise'].includes(ans.mood)) no.push(16);
+  if (tv) no.push(10763, 10764, 10767); // infos, téléréalité, talk-shows
+  if (no.length) q.without_genres = no.join(',');
+  if (ans.len && drop < 1) { const [a, b] = lengths[t][ans.len]; q['with_runtime.gte'] = a; q['with_runtime.lte'] = b; }
+  if (ans.era && drop < 2) { const [a, b] = spans[ans.era](); q[f + '.gte'] = a + '-01-01'; q[f + '.lte'] = b + '-12-31'; }
+  if (ans.fame === 'sure') Object.assign(q, { 'vote_average.gte': 7.2, 'vote_count.gte': tv ? 500 : 3000, sort_by: 'vote_count.desc' });
+  if (ans.fame === 'gem' && drop < 3) Object.assign(q, { 'vote_average.gte': 6.8, 'vote_count.gte': tv ? 40 : 100, 'vote_count.lte': tv ? 400 : 1200, sort_by: 'vote_average.desc' });
+  if (ans.fame === 'sure' && drop > 2) Object.assign(q, { 'vote_average.gte': 6.3, 'vote_count.gte': tv ? 100 : 300 });
+  return q;
+}
+async function suggest() {
+  const me = ++quizSeq, types = (ans.type ? [ans.type] : ['movie', 'tv']).filter(t => t === 'movie' || moods[ans.mood][2] !== null);
+  view.innerHTML = '<header class="top"><h1>Ce soir</h1></header><p class="soft">Je cherche…</p>';
+  try {
+    let got = [], drop = 0;
+    for (; drop < 4; drop++) {
+      if ((drop === 1 && !ans.len) || (drop === 2 && !ans.era) || (drop === 3 && !ans.fame)) continue;
+      const rs = await Promise.all(types.map(async t => {
+        const q = wish(t, drop), a = await api('discover/' + t, { ...q, page: 1 }), last = Math.min(a.total_pages, 6);
+        const b = last > 1 ? await api('discover/' + t, { ...q, page: 2 + Math.floor(Math.random() * (last - 1)) }) : { results: [] };
+        return shuffle([...a.results, ...b.results].map(x => ({ ...brief(x, t), overview: x.overview || '' })));
+      }));
+      if (me !== quizSeq) return;
+      const ids = new Set(got.map(i => i.id)); // les plus fidèles aux réponses restent devant
+      for (let i = 0; i < 40; i++) for (const l of rs) if (l[i] && !items[l[i].id] && !ids.has(l[i].id)) { ids.add(l[i].id); got.push(l[i]); }
+      if (got.length >= 5) break;
+    }
+    relaxed = !drop || !got.length ? '' : [ans.len && 'la durée', ans.era && drop > 1 && 'l’époque', ans.fame && drop > 2 && 'la notoriété'].filter(Boolean).join(', ');
+    pool = [...shuffle(inWatch()).slice(0, 3).map(i => ({ ...i, mine: true })), ...got];
+    if (route() === 'ce-soir' && step === questions.length) drawPick();
+  } catch (e) {
+    if (me === quizSeq && route() === 'ce-soir') view.innerHTML = `<header class="top"><h1>Ce soir</h1></header><p class="soft">${esc(e.message)}</p><br><button class="btn" data-act="retry">Réessayer</button>`;
+  }
+}
+function drawPick() {
+  pool = pool.filter(i => items[i.id]?.status !== 'seen');
+  const it = pool[0], chips = `<h2>Mes réponses</h2><div class="chips">${questions.map((q, i) => `<button data-act="edit" data-v="${i}" aria-label="Modifier : ${esc(q[1])} ${esc(labelOf(q))}">${esc(labelOf(q))}</button>`).join('')}</div><button class="btn wide again" data-act="restart">Recommencer le questionnaire</button>`;
+  if (!it) { view.innerHTML = `<header class="top"><h1>Ce soir</h1></header><p>Rien ne correspond, ou tu as déjà tout vu. Change une réponse ci-dessous.</p>${chips}`; return; }
+  const full = known.get(it.id)?.full ? known.get(it.id) : it, mins = full.runtime ? (it.type === 'tv' ? `épisodes de ${full.runtime} min` : `${Math.floor(full.runtime / 60)} h ${String(full.runtime % 60).padStart(2, '0')}`) : '';
+  view.innerHTML = `<header class="top"><h1>Ce soir</h1><span class="soft">${items[it.id]?.status === 'watch' ? 'Dans ta liste À voir' : ''}</span></header>
+  <a class="pickcard" href="#${esc(it.id)}">${poster(it, 'w500')}<div><h2>${esc(it.title)}</h2><p class="soft small">${[kind(it.type), esc(it.year), mins].filter(Boolean).join(', ')}</p><p class="pubnote"><span class="mine">${pub(it)}</span> public</p></div></a>
+  ${it.overview || full.overview ? `<p class="syn">${esc(it.overview || full.overview)}</p>` : ''}
+  <div class="stack"><button class="btn hot" data-act="other" ${pool.length > 1 ? '' : 'disabled'}>Une autre idée</button><div class="two"><button class="btn" data-act="pickwatch" aria-pressed="${items[it.id]?.status === 'watch'}">À voir</button><button class="btn" data-act="pickseen">Déjà vu</button></div></div>
+  ${relaxed ? `<p class="soft small again">Peu de titres correspondaient : j’ai élargi ${relaxed}.</p>` : ''}
+  ${pool.length > 1 ? `<h2>Aussi pour ce soir</h2><div class="grid">${pool.slice(1, 7).map(card).join('')}</div>` : ''}${chips}`;
+  if (!known.get(it.id)?.full) details(it.id).then(({ it: d, r }) => { d.overview = r.overview || ''; if (route() === 'ce-soir' && pool?.[0]?.id === it.id && step === questions.length) drawPick(); }).catch(() => {});
+}
+
 /* ---------- Sauvegarde ---------- */
 async function exportAll() {
   const name = `cinematheque-${today()}.json`, file = new File([JSON.stringify({ app: 'cinematheque', version: 1, items }, null, 1)], name, { type: 'application/json' });
@@ -338,12 +438,12 @@ async function importAll(f) {
 }
 
 /* ---------- Navigation et actions ---------- */
-const route = () => { const h = location.hash.slice(1); return /^(movie|tv)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe'].includes(h) ? h : 'vus'; };
+const route = () => { const h = location.hash.slice(1); return /^(movie|tv)-\d+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe', 'ce-soir'].includes(h) ? h : 'vus'; };
 const pos = {}; let cur = '', tab = 'vus', depth = 0;
 function render() {
   const r = route();
-  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else detail(r);
-  if (r === 'swipe') tab = 'chercher'; else if (!r.includes('-') || r === 'a-voir') tab = r;
+  if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else if (r === 'ce-soir') tonight(); else detail(r);
+  if (r === 'swipe') tab = 'chercher'; else if (!/^(movie|tv)-/.test(r)) tab = r;
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 history.scrollRestoration = 'manual';
@@ -371,6 +471,11 @@ view.addEventListener('click', e => {
     today() { put(id, { date: today() }); render(); },
     swyes() { decide('yes'); }, swno() { decide('no'); }, swlater() { decide('later'); }, swrate() { decide('yes', +v); }, undo: undoSwipe,
     reskip() { skipped = new Set(); reached = {}; past = []; write('cine.skip', []); write('cine.deck', {}); startDeck(); },
+    answer() { answer(v); }, prev() { step--; render(); }, edit() { step = +v; render(); scrollTo(0, 0); },
+    restart() { ans = {}; step = 0; pool = null; quizSeq++; render(); scrollTo(0, 0); },
+    other() { pool.push(pool.shift()); drawPick(); scrollTo(0, 0); },
+    pickwatch() { const q = pool[0].id; if (items[q]?.status === 'watch') drop(q); else { put(q, { status: 'watch' }); render(); toast('Ajouté à À voir'); } },
+    pickseen() { const p = pool[0], old = items[p.id]; put(p.id, { status: 'seen' }); details(p.id).catch(() => {}); render(); scrollTo(0, 0); toast('Ajouté aux titres vus', 'Annuler', () => { if (old) items[p.id] = old; else delete items[p.id]; save(); if (pool) pool.unshift(p); render(); }); },
     export: exportAll,
     import() { $('#file').click(); },
     unkey() { b.outerHTML = keyForm(); $('#key').focus(); },
