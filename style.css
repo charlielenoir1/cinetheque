@@ -103,3 +103,6 @@ label{display:block;font-weight:600;margin:20px 0 8px}
 .pickcard{display:grid;grid-template-columns:minmax(0,46%) 1fr;gap:18px;align-items:end;text-decoration:none;max-width:480px}.pickcard h2{margin:0 0 6px;font-size:27px;overflow-wrap:break-word}
 .pubnote{margin-top:8px}.pubnote .mine{font-size:30px}.syn{margin:18px 0;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}.pickcard+.stack{margin-top:18px}.again{margin-top:14px}
 @media(max-width:350px){nav{inset-inline:8px;padding:0 4px}}
+.plats{margin-bottom:14px}.plats button{display:flex;align-items:center;gap:11px;padding:10px 12px!important;font-size:15px!important}.plats img{width:42px;height:42px;border-radius:11px;flex:none}.plats span{overflow-wrap:anywhere}
+.chips button{text-align:left;padding-block:9px}
+header.top>.soft{white-space:nowrap;flex:none}
