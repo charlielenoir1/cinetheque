@@ -14,6 +14,16 @@ const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
 const fold = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const kind = t => t === 'tv' ? 'Série' : 'Film';
 
+/* ---------- Thèmes ---------- */
+const themes = [['projection', 'Projection', '#000000', '#f6f3fb', '#cbb5ff'], ['technicolor', 'Technicolor', '#04343a', '#fff3df', '#ff8f6b'], ['matinee', 'Matinée', '#f3edfc', '#22143b', '#6a3cf0'], ['nuit', 'Nuit américaine', '#0d1f5c', '#f1f5ff', '#fff2b0'], ['argentique', 'Argentique', '#0e0e0e', '#f5f5f3', '#f5f5f3']];
+let theme = 'projection';
+function setTheme(id) {
+  const t = themes.find(x => x[0] === id) || themes[0];
+  theme = t[0]; document.documentElement.dataset.theme = theme;
+  $('meta[name=theme-color]').content = theme === 'matinee' ? '#22143b' : t[2]; // barre d'état toujours sombre : son texte est blanc
+}
+setTheme(read('cine.theme', ''));
+
 /* ---------- TMDB ---------- */
 async function api(path, params = {}) {
   const u = new URL('https://api.themoviedb.org/3/' + path), headers = {};
@@ -90,7 +100,7 @@ const poster = (it, w = 'w342') => `<div class="poster">${esc(it.title)}${it.pos
 const pub = it => it.votes ? dec(it.vote) : '–';
 const card = it => `<a class="card" href="#${esc(it.id)}">${poster(it)}<b>${esc(it.title)}</b><span class="notes">${items[it.id]?.rating ? `<span class="mine" aria-label="Ma note">${items[it.id].rating}</span>` : ''}<span>${it.votes ? 'public ' + pub(it) : esc(it.year)}</span></span></a>`;
 const row = it => { const s = items[it.id]?.status === 'seen'; return `<div class="row"><a href="#${esc(it.id)}">${poster(it, 'w185')}<div><strong>${esc(it.title)}</strong><span class="soft small">${kind(it.type)}${it.year ? ', ' + esc(it.year) : ''}<br>Public ${pub(it)}</span></div></a><button class="btn" data-act="quick" data-id="${esc(it.id)}" aria-pressed="${s}" aria-label="${esc(it.title)} : déjà vu">Vu</button></div>`; };
-const screenArt = `<svg viewBox="0 0 420 270" aria-hidden="true"><rect width="420" height="270" rx="14" fill="#17151c"/><path d="M70 28h280v128H70z" fill="#f6f3fb"/><path d="M210 156 70 28h280z" fill="#e2d6ff"/><path d="M0 14A14 14 0 0 1 14 0h70c4 70-12 130-46 172L0 190zM420 14a14 14 0 0 0-14-14h-70c-4 70 12 130 46 172l38 18z" fill="#cbb5ff"/><path d="M22 0h16c2 70-8 125-26 176L0 183v-20C16 110 22 60 22 0zM60 0h12c2 64-10 116-34 158 16-48 22-100 22-158zM398 0h-16c-2 70 8 125 26 176l12 7v-20C404 110 398 60 398 0zM360 0h-12c-2 64 10 116 34 158-16-48-22-100-22-158z" fill="#9a7fe0"/>${[0, 1, 2, 3, 4, 5].map(i => `<path d="M${22 + i * 64} 222v-22q0-14 14-14h28q14 0 14 14v22z" fill="#3a3548"/>`).join('')}${[0, 1, 2, 3, 4, 5, 6].map(i => `<path d="M${-12 + i * 64} 270v-34q0-16 16-16h28q16 0 16 16v34z" fill="${i === 3 ? '#cbb5ff' : '#26232e'}"/>`).join('')}</svg>`;
+const screenArt = `<svg viewBox="0 0 420 270" aria-hidden="true"><rect width="420" height="270" rx="14" fill="var(--seat)"/><path d="M70 28h280v128H70z" fill="#f6f3fb"/><path d="M210 156 70 28h280z" fill="var(--hot)" opacity=".35"/><path d="M0 14A14 14 0 0 1 14 0h70c4 70-12 130-46 172L0 190zM420 14a14 14 0 0 0-14-14h-70c-4 70 12 130 46 172l38 18z" fill="var(--hot)"/><path d="M22 0h16c2 70-8 125-26 176L0 183v-20C16 110 22 60 22 0zM60 0h12c2 64-10 116-34 158 16-48 22-100 22-158zM398 0h-16c-2 70 8 125 26 176l12 7v-20C404 110 398 60 398 0zM360 0h-12c-2 64 10 116 34 158-16-48-22-100-22-158z" fill="var(--fold)"/>${[0, 1, 2, 3, 4, 5].map(i => `<path d="M${22 + i * 64} 222v-22q0-14 14-14h28q14 0 14 14v22z" fill="var(--seat2)"/>`).join('')}${[0, 1, 2, 3, 4, 5, 6].map(i => `<path d="M${-12 + i * 64} 270v-34q0-16 16-16h28q16 0 16 16v34z" fill="${i === 3 ? 'var(--hot)' : 'var(--back)'}"/>`).join('')}</svg>`;
 const segs = () => `<div class="seg">${[['', 'Tout'], ['movie', 'Films'], ['tv', 'Séries']].map(([v, l]) => `<button data-act="type" data-v="${v}" aria-pressed="${prefs.type === v}">${l}</button>`).join('')}</div>`;
 
 /* ---------- Pages ---------- */
@@ -203,6 +213,7 @@ function stats() {
     const off = both.map(i => [i, i.rating - i.vote]).filter(x => Math.abs(x[1]) >= 1.5).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10);
     if (off.length) h += `<h2>En désaccord avec le public</h2><p class="soft" style="margin-bottom:12px">${Math.abs(gap) < .05 ? 'En moyenne, mes notes collent à celles du public.' : `En moyenne, je note ${dec(Math.abs(gap))} point ${gap > 0 ? 'au-dessus' : 'en dessous'} du public.`}</p><div class="scroller">${off.map(x => card(x[0])).join('')}</div>`;
   } else h += '<p class="soft">Les chiffres apparaîtront après le premier titre marqué comme vu.</p>';
+  h += `<h2>Thème</h2><div class="themes" role="group" aria-label="Thème">${themes.map(([id, l, b, i, c]) => `<button data-act="theme" data-v="${id}" aria-pressed="${id === theme}" style="--b:${b};--i:${i};--h:${c}">${l}</button>`).join('')}</div>`;
   h += `<h2>Sauvegarde</h2><p class="soft" style="margin-bottom:14px">Tout est enregistré uniquement sur ce téléphone. Exporte un fichier de temps en temps pour ne rien perdre.</p><div class="stack"><button class="btn hot" data-act="export">Exporter ma collection</button><button class="btn" data-act="import">Importer une sauvegarde</button><input type="file" id="file" accept=".json,application/json" hidden></div>
   <h2>Mon prénom</h2><input class="field" id="myname" aria-label="Mon prénom" maxlength="24" autocomplete="given-name" value="${esc(name)}">
   <h2>Catalogue</h2>${key ? '<p style="margin-bottom:14px">Clé TMDB enregistrée.</p><button class="btn wide" data-act="unkey">Changer de clé</button>' : keyForm()}
@@ -511,6 +522,7 @@ view.addEventListener('click', e => {
     other() { pool.push(pool.shift()); drawPick(); scrollTo(0, 0); },
     pickwatch() { const q = pool[0].id; if (items[q]?.status === 'watch') drop(q); else { put(q, { status: 'watch' }); render(); toast('Ajouté à À voir'); } },
     pickseen() { const p = pool[0], old = items[p.id]; put(p.id, { status: 'seen' }); details(p.id).catch(() => {}); render(); scrollTo(0, 0); toast('Ajouté aux titres vus', 'Annuler', () => { if (old) items[p.id] = old; else delete items[p.id]; save(); if (pool) pool.unshift(p); render(); }); },
+    theme() { setTheme(v); write('cine.theme', theme); b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
     export: exportAll,
     import() { $('#file').click(); },
     unkey() { b.outerHTML = keyForm(); $('#key').focus(); },
