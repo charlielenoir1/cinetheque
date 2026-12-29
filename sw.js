@@ -1,5 +1,5 @@
 // App : réseau d'abord, copie locale hors ligne. Affiches : copie locale d'abord.
-const APP = 'app-v13', IMG = 'img-v1', MAX_IMG = 900;
+const APP = 'app-v14', IMG = 'img-v1', MAX_IMG = 900;
 const SHELL = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'fonts/outfit.woff2', 'fonts/jost.woff2', 'fonts/instrument.woff2', 'fonts/gloock.woff2', 'icons/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil((async () => {

@@ -257,42 +257,54 @@ function sheet(id) {
   ${cast.length ? `<h2>Distribution</h2><div class="scroller">${cast.map(p => face(p, p.character)).join('')}</div>` : ''}
   ${recs.length ? `<h2>Dans le même esprit</h2><div class="scroller">${recs.map(card).join('')}</div>` : ''}`;
 }
-function minutes(i) { return !i.runtime ? 0 : i.status === 'now' ? i.runtime * follow(i).done : i.type === 'movie' ? i.runtime : i.runtime * (i.seasons || []).filter(s => i.seen?.includes(s.n)).reduce((n, s) => n + s.c, 0); }
+// épisodes vus : jusqu'où j'en suis pour une série en cours, saisons cochées sinon
+const episodes = i => i.type !== 'tv' ? 0 : i.status === 'now' ? follow(i).done : aired(i).filter(s => i.seen?.includes(s.n)).reduce((n, s) => n + s.c, 0);
+const minutes = i => (i.runtime || 0) * (i.type === 'movie' ? 1 : episodes(i));
+let filling = false;
 function stats() {
-  const l = all('seen'), rated = l.filter(i => i.rating), both = rated.filter(i => i.votes), films = l.filter(i => i.type === 'movie').length;
-  let h = '<header class="top"><h1>Bilan</h1></header>';
-  if (l.length) {
-    const hours = Math.round([...l, ...all('now')].reduce((n, i) => n + minutes(i), 0) / 60), gap = both.length ? mean(both.map(i => i.rating - i.vote)) : 0;
-    h += `<div class="figs"><div class="lead"><span class="big">${hours.toLocaleString('fr-FR')} h</span><br>passées devant l’écran, environ</div><div><span class="big">${films}</span><br>${films > 1 ? 'films vus' : 'film vu'}</div><div><span class="big">${l.length - films}</span><br>${l.length - films > 1 ? 'séries vues' : 'série vue'}</div>
-    ${rated.length ? `<div><span class="big">${dec(mean(rated.map(i => i.rating)))}</span><br>ma moyenne</div>` : ''}${both.length ? `<div><span class="big">${dec(mean(both.map(i => i.vote)))}</span><br>le public, mêmes titres</div>` : ''}</div>`;
+  const has = t => Object.values(items).some(i => i.type === t && ['seen', 'now'].includes(i.status));
+  const tv = prefs.bilan ? prefs.bilan === 'tv' : !has('movie') && has('tv'), type = tv ? 'tv' : 'movie';
+  const l = all('seen').filter(i => i.type === type), now = all('now').filter(i => i.type === type), both = l.filter(i => i.rating && i.votes), rated = l.filter(i => i.rating);
+  const nb = n => n.toLocaleString('fr-FR'), fig = (n, t) => `<div><span class="big">${n}</span><br>${t}</div>`;
+  let h = `<header class="top"><h1>Bilan</h1></header><div class="seg" role="group" aria-label="Bilan des">${[['movie', 'Films'], ['tv', 'Séries']].map(([v, t]) => `<button data-act="bilan" data-v="${v}" aria-pressed="${v === type}">${t}</button>`).join('')}</div>`;
+  if (l.length || now.length) {
+    const mine = [...l, ...now], hours = Math.round(mine.reduce((n, i) => n + minutes(i), 0) / 60), eps = mine.reduce((n, i) => n + episodes(i), 0), gap = both.length ? mean(both.map(i => i.rating - i.vote)) : 0;
+    const wait = tv ? mine.filter(i => !i.full).length : 0;
+    h += `<div class="figs">${tv ? `<div class="lead"><span class="big">${nb(eps)}</span><br>${eps > 1 ? 'épisodes vus' : 'épisode vu'}${hours ? `, environ ${nb(hours)} h` : ''}</div>${fig(l.length, l.length > 1 ? 'séries vues' : 'série vue')}${fig(now.length, 'en cours')}`
+      : `<div class="lead"><span class="big">${nb(hours)} h</span><br>de films, environ</div>${fig(l.length, l.length > 1 ? 'films vus' : 'film vu')}`}
+    ${rated.length ? fig(dec(mean(rated.map(i => i.rating))), 'ma moyenne') : ''}${both.length ? fig(dec(mean(both.map(i => i.vote))), 'le public, mêmes titres') : ''}</div>
+    ${wait ? `<p class="soft small again">Compte incomplet : il manque les épisodes de ${plural(wait, 'série')}, ajoutés dès que leur fiche est chargée.</p>` : ''}`;
     if (rated.length) {
       const c = Array.from({ length: 10 }, (_, i) => rated.filter(x => x.rating === i + 1).length), m = Math.max(...c);
-      h += `<h2>Mes notes</h2><div class="hist">${c.map((n, i) => { const t = `${n || ''}<i style="height:${n / m * 120}px"></i><span class="soft">${i + 1}</span>`; return n ? `<a href="#liste-note-${i + 1}" aria-label="Note ${i + 1} : ${plural(n, 'titre')}">${t}</a>` : `<div>${t}</div>`; }).join('')}</div><p class="soft small again">Touche une note, un genre ou une année pour voir les titres.</p>`;
+      h += `<h2>Mes notes</h2><div class="hist">${c.map((n, i) => { const t = `${n || ''}<i style="height:${n / m * 120}px"></i><span class="soft">${i + 1}</span>`; return n ? `<a href="#liste-${type}-note-${i + 1}" aria-label="Note ${i + 1} : ${plural(n, 'titre')}">${t}</a>` : `<div>${t}</div>`; }).join('')}</div><p class="soft small again">Touche une note, un genre ou une année pour voir les titres.</p>`;
     }
-    const bars = (t, sort, pairs) => { const m = Math.max(...pairs.map(p => p[1])); return pairs.length ? `<h2>${t}</h2><div class="bars">${pairs.map(([k, n]) => `<a href="#liste-${sort}-${esc(encodeURIComponent(k))}"><span>${esc(k)}</span><i style="width:${n / m * 100}%"></i><span>${n}</span></a>`).join('')}</div>` : ''; };
+    const bars = (t, sort, pairs) => { const m = Math.max(...pairs.map(p => p[1])); return pairs.length ? `${t ? `<h2>${t}</h2>` : ''}<div class="bars">${pairs.map(([k, n, id]) => `<a href="#${id ? esc(id) : `liste-${type}-${sort}-${esc(encodeURIComponent(k))}`}"><span>${esc(k)}</span><i style="width:${n / m * 100}%"></i><span>${n}</span></a>`).join('')}</div>` : ''; };
     const tally = a => Object.entries(a.reduce((o, k) => (o[k] = (o[k] || 0) + 1, o), {}));
+    const long = mine.map(i => [i.title, episodes(i), i.id]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+    h += bars('Épisodes vus par série', '', long.slice(0, 8));
+    if (long.length > 8) h += `<details class="bio"><summary>Les ${long.length - 8} autres séries</summary>${bars('', '', long.slice(8))}</details>`;
     h += bars('Genres les plus vus', 'genre', tally(l.flatMap(i => i.genres || [])).sort((a, b) => b[1] - a[1]).slice(0, 6));
-    h += bars('Vus par année', 'an', tally(l.filter(i => i.date).map(i => i.date.slice(0, 4))).sort((a, b) => b[0] - a[0]).slice(0, 8));
+    h += bars(tv ? 'Vues par année' : 'Vus par année', 'an', tally(l.filter(i => i.date).map(i => i.date.slice(0, 4))).sort((a, b) => b[0] - a[0]).slice(0, 8));
     const off = both.map(i => [i, i.rating - i.vote]).filter(x => Math.abs(x[1]) >= 1.5).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10);
     if (off.length) h += `<h2>En désaccord avec le public</h2><p class="soft" style="margin-bottom:12px">${Math.abs(gap) < .05 ? 'En moyenne, mes notes collent à celles du public.' : `En moyenne, je note ${dec(Math.abs(gap))} point ${gap > 0 ? 'au-dessus' : 'en dessous'} du public.`}</p><div class="scroller">${off.map(x => card(x[0])).join('')}</div>`;
-  } else h += '<p class="soft">Les chiffres apparaîtront après le premier titre marqué comme vu.</p>';
+  } else h += `<p class="soft" style="margin-top:20px">Les chiffres apparaîtront après ${tv ? 'la première série marquée comme vue ou en cours' : 'le premier film marqué comme vu'}.</p>`;
   h += `<h2>Thème</h2><div class="themes" role="group" aria-label="Thème">${themes.map(([id, l, b, i, c]) => `<button data-act="theme" data-v="${id}" aria-pressed="${id === theme}" style="--b:${b};--i:${i};--h:${c}">${l}</button>`).join('')}</div>`;
   h += `<h2>Sauvegarde</h2><p class="soft" style="margin-bottom:14px">Ta collection, tes notes et tes réglages n’existent que sur ce téléphone. Le fichier contient tout, sauf ta clé TMDB.</p><p style="margin-bottom:14px">${savedText()}</p><div class="stack"><button class="btn hot" data-act="export">Sauvegarder maintenant</button><button class="btn" data-act="import">Importer une sauvegarde</button><input type="file" id="file" accept=".json,application/json" hidden></div>
   <h2>Mon prénom</h2><input class="field" id="myname" aria-label="Mon prénom" maxlength="24" autocomplete="given-name" value="${esc(name)}">
   <h2>Catalogue</h2>${key ? '<p style="margin-bottom:14px">Clé TMDB enregistrée.</p><button class="btn wide" data-act="unkey">Changer de clé</button>' : keyForm()}
   <p class="soft small" style="margin-top:28px">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   view.innerHTML = h;
+  const left = () => Object.values(items).filter(i => i.type === 'tv' && ['seen', 'now'].includes(i.status) && !i.full).length, before = left();
+  if (tv && before && !filling) { filling = true; complete().then(() => { filling = false; if (route() === 'bilan' && left() < before && document.activeElement?.id !== 'myname') stats(); }); }
 }
 
-// Titres derrière une barre du bilan : #liste-note-8, #liste-genre-Drame, #liste-an-2026
+// Titres derrière une barre du bilan : #liste-movie-note-8, #liste-tv-genre-Drame, #liste-movie-an-2026
 function statList(r) {
-  const [, sort, raw] = r.match(/^liste-(note|genre|an)-(.+)$/);
+  const [, type, sort, raw] = r.match(/^liste-(movie|tv)-(note|genre|an)-(.+)$/), tv = type === 'tv';
   let v = raw; try { v = decodeURIComponent(raw); } catch {}
   const test = { note: i => i.rating === +v, genre: i => (i.genres || []).includes(v), an: i => (i.date || '').slice(0, 4) === v }[sort];
-  const l = all('seen').filter(test).sort((a, b) => sort === 'an' ? b.date.localeCompare(a.date) : (b.rating || 0) - (a.rating || 0) || a.title.localeCompare(b.title, 'fr'));
-  const films = l.filter(i => i.type === 'movie'), tv = l.filter(i => i.type === 'tv');
-  const part = (t, x) => x.length ? `${films.length && tv.length ? `<h2>${t}</h2>` : ''}<div class="grid">${x.map(card).join('')}</div>` : '';
-  view.innerHTML = `<header class="top"><h1>${sort === 'note' ? `Notés ${esc(v)} / 10` : sort === 'an' ? `Vus en ${esc(v)}` : esc(v)}</h1><button class="btn" data-act="back">Retour</button></header><p class="soft" style="margin-bottom:16px">${l.length ? plural(l.length, 'titre') : 'Aucun titre ici pour le moment.'}</p>${part('Films', films)}${part('Séries', tv)}`;
+  const l = all('seen').filter(i => i.type === type && test(i)).sort((a, b) => sort === 'an' ? b.date.localeCompare(a.date) : (b.rating || 0) - (a.rating || 0) || a.title.localeCompare(b.title, 'fr'));
+  view.innerHTML = `<header class="top"><h1>${sort === 'note' ? `${tv ? 'Notées' : 'Notés'} ${esc(v)} / 10` : sort === 'an' ? `${tv ? 'Vues' : 'Vus'} en ${esc(v)}` : esc(v)}</h1><button class="btn" data-act="back">Retour</button></header><p class="soft" style="margin-bottom:16px">${l.length ? plural(l.length, tv ? 'série' : 'film') : 'Aucun titre ici pour le moment.'}</p><div class="grid">${l.map(card).join('')}</div>`;
 }
 
 /* ---------- Tri par glissement ---------- */
@@ -780,7 +792,7 @@ async function importAll(f) {
 }
 
 /* ---------- Navigation et actions ---------- */
-const route = () => { const h = location.hash.slice(1); return /^(movie|tv|person)-\d+$|^liste-(note|genre|an)-.+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe', 'ce-soir', 'pour-toi'].includes(h) ? h : 'vus'; };
+const route = () => { const h = location.hash.slice(1); return /^(movie|tv|person)-\d+$|^liste-(movie|tv)-(note|genre|an)-.+$/.test(h) || ['chercher', 'a-voir', 'bilan', 'swipe', 'ce-soir', 'pour-toi'].includes(h) ? h : 'vus'; };
 const pos = {}; let cur = '', tab = 'vus', depth = 0;
 function render() {
   const r = route();
@@ -796,6 +808,7 @@ view.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const id = route(), v = b.dataset.v, it = items[id];
   const acts = {
+    bilan() { prefs.bilan = v; write('cine.prefs', prefs); stats(); view.querySelector(`[data-act=bilan][data-v=${v}]`).focus({ preventScroll: true }); },
     type() { prefs.type = v; write('cine.prefs', prefs); b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); fill(status()); },
     more() { b.disabled = true; run(true).then(() => b.disabled = false); },
     retry() { id === 'chercher' ? run() : render(); },
