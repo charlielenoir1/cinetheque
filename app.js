@@ -799,9 +799,34 @@ function render() {
   if (r === 'vus') library('seen'); else if (r === 'a-voir') library('watch'); else if (r === 'chercher') search(); else if (r === 'bilan') stats(); else if (r === 'swipe') swipe(); else if (r === 'ce-soir') tonight(); else if (r === 'pour-toi') forYouPage(); else if (r.startsWith('liste-')) statList(r); else if (r.startsWith('person-')) personPage(r); else detail(r);
   if (r === 'swipe' || r === 'pour-toi') tab = 'chercher'; else if (r.startsWith('liste-')) tab = 'bilan'; else if (!/^(movie|tv|person)-/.test(r)) tab = r;
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  moveLens();
 }
 history.scrollRestoration = 'manual';
 addEventListener('scroll', () => { pos[cur] = scrollY; }, { passive: true });
+/* ---------- Menu en verre ---------- */
+function moveLens() { // la goutte glisse sous l'onglet actif et s'étire en route
+  const nav = $('#tabs'), i = [...nav.querySelectorAll('a')].findIndex(a => a.hasAttribute('aria-current')), old = nav.style.getPropertyValue('--i');
+  if (i < 0 || old === String(i)) return;
+  nav.style.setProperty('--i', i);
+  if (old && !matchMedia('(prefers-reduced-motion:reduce)').matches) nav.querySelector('.lens').animate({ scale: ['1 1', `${1.08 + Math.abs(i - old) * .03} .86`, '.95 1.06', '1 1'] }, { duration: 520, easing: 'ease-out' });
+}
+function glassMap() { // carte de déplacement : l'image se courbe au bord de la pilule
+  const nav = $('#tabs'), w = nav.offsetWidth, h = nav.offsetHeight, edge = 18, c = document.createElement('canvas');
+  if (!w || !h) return;
+  c.width = w; c.height = h;
+  const x = c.getContext('2d'), d = x.createImageData(w, h), R = h / 2;
+  for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k += 4) {
+    const px = i + .5, py = j + .5, dx = px - Math.min(Math.max(px, R), w - R), dy = py - R, r = Math.hypot(dx, dy) || 1, t = Math.max(0, 1 - Math.max(0, R - r) / edge), m = t * t * 127;
+    d.data[k] = 128 - dx / r * m; d.data[k + 1] = 128 - dy / r * m; d.data[k + 2] = 128; d.data[k + 3] = 255;
+  }
+  x.putImageData(d, 0, 0);
+  const f = $('#lgmap'); f.setAttribute('width', w); f.setAttribute('height', h); f.setAttribute('href', c.toDataURL());
+}
+if (navigator.userAgentData) { // seul Chromium sait déformer l'arrière-plan ; ailleurs, le verre reste flou
+  document.body.insertAdjacentHTML('beforeend', '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="lg" x="0" y="0" width="100%" height="100%" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage id="lgmap" x="0" y="0" preserveAspectRatio="none" result="m"/><feDisplacementMap in="SourceGraphic" in2="m" scale="44" xChannelSelector="R" yChannelSelector="G"/></filter></svg>');
+  new ResizeObserver(glassMap).observe($('#tabs')); document.documentElement.classList.add('refract');
+}
+
 addEventListener('hashchange', () => { closeGroup(); const y = pos[route()] || 0, r = route(); cur = ''; depth++; $('#toast').className = ''; render(); scrollTo(0, /^(movie|tv)-/.test(r) ? 0 : y); cur = r; });
 const status = () => route() === 'vus' ? 'seen' : 'watch';
 view.addEventListener('click', e => {
