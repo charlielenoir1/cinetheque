@@ -150,9 +150,9 @@ function toast(msg, label, fn) {
   t.className = 'show'; clearTimeout(toastT); toastT = setTimeout(() => t.className = '', label ? 6000 : 3200);
 }
 const heart = '<svg class="fav" viewBox="0 0 24 24" aria-label="Coup de cœur"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z"/></svg>';
-const poster = (it, w = 'w342') => `<div class="poster">${esc(it.title)}${it.poster ? `<img loading="lazy" alt="" src="${esc(img(it.poster, w))}">` : ''}${items[it.id]?.fav ? heart : ''}</div>`;
+const poster = (it, w = 'w342', now) => `<div class="poster">${esc(it.title)}${it.poster ? `<img ${now === true ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" alt="" src="${esc(img(it.poster, w))}">` : ''}${items[it.id]?.fav ? heart : ''}</div>`;
 const pub = it => it.votes ? dec(it.vote) : '–';
-const card = it => `<a class="card" href="#${esc(it.id)}">${poster(it)}<b>${esc(it.title)}</b><span class="notes">${items[it.id]?.rating ? `<span class="mine" aria-label="Ma note">${items[it.id].rating}</span>` : ''}<span>${it.votes ? 'public ' + pub(it) : esc(it.year)}</span></span></a>`;
+const card = (it, now) => `<a class="card" href="#${esc(it.id)}">${poster(it, 'w342', now)}<b>${esc(it.title)}</b><span class="notes">${items[it.id]?.rating ? `<span class="mine" aria-label="Ma note">${items[it.id].rating}</span>` : ''}<span>${it.votes ? 'public ' + pub(it) : esc(it.year)}</span></span></a>`;
 const row = it => { const s = items[it.id]?.status === 'seen'; return `<div class="row"><a href="#${esc(it.id)}">${poster(it, 'w185')}<div><strong>${esc(it.title)}</strong><span class="soft small">${kind(it.type)}${it.year ? ', ' + esc(it.year) : ''}<br>Public ${pub(it)}</span></div></a><button class="btn" data-act="quick" data-id="${esc(it.id)}" aria-pressed="${s}" aria-label="${esc(it.title)} : déjà vu">Vu</button></div>`; };
 const screenArt = `<svg viewBox="0 0 420 270" aria-hidden="true"><rect width="420" height="270" rx="14" fill="var(--seat)"/><path d="M70 28h280v128H70z" fill="#f6f3fb"/><path d="M210 156 70 28h280z" fill="var(--hot)" opacity=".35"/><path d="M0 14A14 14 0 0 1 14 0h70c4 70-12 130-46 172L0 190zM420 14a14 14 0 0 0-14-14h-70c-4 70 12 130 46 172l38 18z" fill="var(--hot)"/><path d="M22 0h16c2 70-8 125-26 176L0 183v-20C16 110 22 60 22 0zM60 0h12c2 64-10 116-34 158 16-48 22-100 22-158zM398 0h-16c-2 70 8 125 26 176l12 7v-20C404 110 398 60 398 0zM360 0h-12c-2 64 10 116 34 158-16-48-22-100-22-158z" fill="var(--fold)"/>${[0, 1, 2, 3, 4, 5].map(i => `<path d="M${22 + i * 64} 222v-22q0-14 14-14h28q14 0 14 14v22z" fill="var(--seat2)"/>`).join('')}${[0, 1, 2, 3, 4, 5, 6].map(i => `<path d="M${-12 + i * 64} 270v-34q0-16 16-16h28q16 0 16 16v34z" fill="${i === 3 ? 'var(--hot)' : 'var(--back)'}"/>`).join('')}</svg>`;
 const segs = () => `<div class="seg">${[['', 'Tout'], ['movie', 'Films'], ['tv', 'Séries']].map(([v, l]) => `<button data-act="type" data-v="${v}" aria-pressed="${prefs.type === v}">${l}</button>`).join('')}</div>`;
@@ -189,7 +189,7 @@ function library(status) {
 function fill(status, g = $('#genre').value) {
   const l = all(status).filter(i => (!prefs.type || i.type === prefs.type) && (!g || i.genres?.includes(g)) && fold(i.title).includes(fold(filter.trim()))).sort((sorts[prefs.sort] || sorts.added)[1]);
   $('#count').textContent = plural(l.length, 'titre');
-  $('#list').innerHTML = l.length ? `<div class="grid">${l.map(card).join('')}</div>` : '<p class="soft">Aucun titre ne correspond à ces filtres.</p>';
+  $('#list').innerHTML = l.length ? `<div class="grid">${l.map((x, i) => card(x, i < 9)).join('')}</div>` : '<p class="soft">Aucun titre ne correspond à ces filtres.</p>';
 }
 const keyForm = () => `<form id="keyform"><label for="key">Clé API TMDB</label><input class="field" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Colle ta clé ici"><p class="soft small" style="margin:8px 0 14px">Gratuite : crée un compte sur <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a>, puis Paramètres, API. Elle reste sur ce téléphone.</p><button class="btn hot wide">Enregistrer la clé</button></form>`;
 function search() {
@@ -810,23 +810,6 @@ function moveLens() { // la goutte glisse sous l'onglet actif et s'étire en rou
   nav.style.setProperty('--i', i);
   if (old && !matchMedia('(prefers-reduced-motion:reduce)').matches) nav.querySelector('.lens').animate({ scale: ['1 1', `${1.08 + Math.abs(i - old) * .03} .86`, '.95 1.06', '1 1'] }, { duration: 520, easing: 'ease-out' });
 }
-function glassMap() { // carte de déplacement : l'image se courbe au bord de la pilule
-  const nav = $('#tabs'), w = nav.offsetWidth, h = nav.offsetHeight, edge = 18, c = document.createElement('canvas');
-  if (!w || !h) return;
-  c.width = w; c.height = h;
-  const x = c.getContext('2d'), d = x.createImageData(w, h), R = h / 2;
-  for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k += 4) {
-    const px = i + .5, py = j + .5, dx = px - Math.min(Math.max(px, R), w - R), dy = py - R, r = Math.hypot(dx, dy) || 1, t = Math.max(0, 1 - Math.max(0, R - r) / edge), m = t * t * 127;
-    d.data[k] = 128 - dx / r * m; d.data[k + 1] = 128 - dy / r * m; d.data[k + 2] = 128; d.data[k + 3] = 255;
-  }
-  x.putImageData(d, 0, 0);
-  const f = $('#lgmap'); f.setAttribute('width', w); f.setAttribute('height', h); f.setAttribute('href', c.toDataURL());
-}
-if (navigator.userAgentData) { // seul Chromium sait déformer l'arrière-plan ; ailleurs, le verre reste flou
-  document.body.insertAdjacentHTML('beforeend', '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="lg" x="0" y="0" width="100%" height="100%" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage id="lgmap" x="0" y="0" preserveAspectRatio="none" result="m"/><feDisplacementMap in="SourceGraphic" in2="m" scale="44" xChannelSelector="R" yChannelSelector="G"/></filter></svg>');
-  new ResizeObserver(glassMap).observe($('#tabs')); document.documentElement.classList.add('refract');
-}
-
 addEventListener('hashchange', () => { closeGroup(); const y = pos[route()] || 0, r = route(); cur = ''; depth++; $('#toast').className = ''; render(); scrollTo(0, /^(movie|tv)-/.test(r) ? 0 : y); cur = r; });
 const status = () => route() === 'vus' ? 'seen' : 'watch';
 view.addEventListener('click', e => {
@@ -906,7 +889,7 @@ const wall = el => { // trois colonnes d'affiches qui défilent, en boucle
   const own = shuffle(Object.values(items).filter(i => i.poster).map(i => i.poster)).slice(0, 18);
   const list = [...new Set([...own, ...(own.length < 18 ? read('cine.wall', []).filter(p => /^\/[\w.-]+$/.test(p)) : [])])].slice(0, 18);
   const tiles = Array.from({ length: 18 }, (_, i) => list.length ? list[(i + Math.floor(i / list.length)) % list.length] : '');
-  el.innerHTML = [0, 1, 2].map(c => { const t = tiles.filter((_, i) => i % 3 === c).map(p => `<div>${p ? `<img alt="" src="${esc(img(p, 'w185'))}">` : ''}</div>`).join(''); return `<div class="col">${t}${t}</div>`; }).join('');
+  el.innerHTML = [0, 1, 2].map(c => { const t = tiles.filter((_, i) => i % 3 === c).map(p => `<div>${p ? `<img decoding="async" alt="" src="${esc(img(p, 'w92'))}">` : ''}</div>`).join(''); return `<div class="col">${t}${t}</div>`; }).join('');
   return own.length;
 };
 function welcome() {
@@ -930,5 +913,8 @@ function welcome() {
 
 cur = route(); render(); welcome(); complete().then(refreshNow);
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if ($('#welcome')) location.reload(); }, { once: true }); // nouvelle version : prise tout de suite sur l'écran d'accueil
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+}
 }
