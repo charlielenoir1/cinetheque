@@ -764,7 +764,7 @@ function putSettings(s) { // retour exact à un état précédent
   for (const [k, v] of Object.entries({ name, theme: s.theme, plats, rent, skip: s.skip, nope: s.nope, deck: reached })) write('cine.' + k, v);
 }
 async function exportAll() {
-  const at = Date.now(), fname = `cinematheque-${today()}.json`, file = new File([JSON.stringify({ app: 'cinematheque', version: 2, date: at, items, settings: settings() }, null, 1)], fname, { type: 'application/json' });
+  const at = Date.now(), fname = `bobine-${today()}.json`, file = new File([JSON.stringify({ app: 'cinematheque', /* repère interne, gardé pour relire les anciennes sauvegardes */ version: 2, date: at, items, settings: settings() }, null, 1)], fname, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); markSaved(at); toast('Sauvegarde créée'); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -896,7 +896,7 @@ function welcome() {
   try { if (sessionStorage.getItem('cine.in')) return; } catch { /* sans stockage de session, l'accueil s'affiche simplement */ }
   const w = document.createElement('form'), rest = [view, $('#tabs')];
   w.id = 'welcome'; w.setAttribute('aria-label', 'Accueil');
-  w.innerHTML = `<div class="wall" aria-hidden="true"></div><div class="hello"><p>Ma cinémathèque</p>${name ? `<h1 style="font-size:min(92px,calc(min(82vw, 420px) / ${Math.max(4, name.length)} / .6))">${esc(name)}</h1>` : '<label for="firstname">Quel est ton prénom ?</label><input class="field" id="firstname" maxlength="24" autocomplete="given-name" required>'}<button class="btn hot wide">Entrer</button></div>`;
+  w.innerHTML = `<div class="wall" aria-hidden="true"></div><div class="hello"><p class="brand"><svg viewBox="10 23 80 54" aria-hidden="true"><circle cx="37" cy="50" r="26" fill="#8f6fe8"/><circle cx="63" cy="50" r="26" fill="#cbb5ff"/><path d="M50 27.5a26 26 0 0 1 0 45 26 26 0 0 1 0-45z" fill="#f6f3fb"/><circle cx="50" cy="50" r="7.5" fill="#1b1030"/></svg>Bobine</p>${name ? `<h1 style="font-size:min(92px,calc(min(82vw, 420px) / ${Math.max(4, name.length)} / .6))">${esc(name)}</h1>` : '<label for="firstname">Quel est ton prénom ?</label><input class="field" id="firstname" maxlength="24" autocomplete="given-name" required>'}<button class="btn hot wide">Entrer</button></div>`;
   document.body.append(w); rest.forEach(e => e.inert = true); document.documentElement.classList.add('locked');
   const bg = w.querySelector('.wall');
   bg.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);

@@ -1,4 +1,4 @@
-# Ma cinémathèque
+# Bobine
 
 Application web installable pour noter les films et séries déjà vus. HTML, CSS et JavaScript, sans étape de compilation.
 
