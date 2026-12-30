@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mes heures</title>
+<meta name="theme-color" content="#e6ecf0" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#0f171e" media="(prefers-color-scheme:dark)">
+<meta name="robots" content="noindex">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Heures">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="view"></main>
+<nav id="tabs" aria-label="Navigation">
+  <a href="#jour"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>Jour</a>
+  <a href="#semaine"><svg viewBox="0 0 24 24"><path d="M4 6h14M4 12h9M4 18h16"/></svg>Semaine</a>
+  <a href="#mois"><svg viewBox="0 0 24 24"><path d="M4 5.5h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Mois</a>
+  <a href="#annee"><svg viewBox="0 0 24 24"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>Année</a>
+  <a href="#reglages"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>Réglages</a>
+</nav>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

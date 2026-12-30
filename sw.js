@@ -1,9 +1,9 @@
 // App et affiches : copie locale d'abord. Changer APP à chaque version publiée.
-const APP = 'app-v16', IMG = 'img-v1', MAX_IMG = 900;
+const APP = 'app-v17', IMG = 'img-v1', MAX_IMG = 900;
 const SHELL = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'fonts/outfit.woff2', 'fonts/jost.woff2', 'fonts/instrument.woff2', 'fonts/gloock.woff2', 'icons/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil((async () => {
-  for (const k of await caches.keys()) if (k !== APP && k !== IMG) await caches.delete(k);
+  for (const k of await caches.keys()) if (/^(app|img)-/.test(k) && k !== APP && k !== IMG) await caches.delete(k);
   await self.clients.claim();
 })()));
 async function shell(req) { // la copie locale s'ouvre tout de suite ; une nouvelle version arrive avec un nouveau sw.js
@@ -31,6 +31,7 @@ async function image(e) {
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
+  if (u.href.startsWith(new URL('heures/', self.registration.scope).href)) return; // autre application, avec son propre sw.js
   if (u.origin === location.origin) e.respondWith(shell(e.request));
   else if (u.hostname === 'image.tmdb.org') e.respondWith(image(e));
 });
