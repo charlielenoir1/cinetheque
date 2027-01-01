@@ -101,6 +101,9 @@ function put(id, change) {
   save();
 }
 /* ---------- Séries en cours ---------- */
+// date : dernier visionnage, le seul utilisé pour trier. again : les visionnages précédents.
+const dates = it => [...new Set([it.date, ...(it.again || [])].filter(Boolean))].sort().reverse();
+const setDates = (id, l) => { const [date = '', ...again] = dates({ again: l }); put(id, { date, again }); };
 // at : dernier épisode vu. Seuls les épisodes déjà diffusés comptent.
 function aired(it) {
   const lim = it.next?.d && it.next.d <= today() ? it.next : it.last;
@@ -252,16 +255,29 @@ function sheet(id) {
   ${now ? `<h2>Où j’en suis</h2><p class="soft">${esc(followText(it))}</p>${bar(it)}${f.next ? `<button class="btn hot wide" data-act="ep" data-id="${esc(id)}">${epName(f.next)} vu</button>` : ''}${f.l.length ? `<div class="two" style="margin-top:10px"><select class="field" id="atS" aria-label="Saison">${f.l.map(x => `<option value="${x.n}"${x.n === f.at.s ? ' selected' : ''}>Saison ${x.n}</option>`).join('')}</select><select class="field" id="atE" aria-label="Dernier épisode vu">${Array.from({ length: (f.l.find(x => x.n === f.at.s)?.c || 0) + 1 }, (_, i) => `<option value="${i}"${i === f.at.e ? ' selected' : ''}>${i ? 'Épisode ' + i + ' vu' : 'Pas commencée'}</option>`).join('')}</select></div>` : ''}` : ''}
   <h2>Noter</h2><div class="seats" role="group" aria-label="Ma note sur 10">${Array.from({ length: 10 }, (_, i) => `<button data-act="rate" data-v="${i + 1}" class="${i < (it.rating || 0) ? 'on' : ''}" aria-pressed="${it.rating === i + 1}">${i + 1}</button>`).join('')}</div>${groupBtn(it) ? `<div style="margin-top:12px">${groupBtn(it)}</div>` : ''}
   ${s ? `${it.seasons?.length ? `<h2>Saisons vues</h2><div class="chips">${it.seasons.map(x => `<button data-act="season" data-v="${x.n}" aria-pressed="${!!it.seen?.includes(x.n)}" aria-label="Saison ${x.n}${it.seen?.includes(x.n) && it.sr?.[x.n] ? ', note ' + it.sr[x.n] : ''}">S${x.n}${it.seen?.includes(x.n) && it.sr?.[x.n] ? `<span class="snote">${it.sr[x.n]}</span>` : ''}</button>`).join('')}</div>` : ''}
-  <label for="date">Vu le</label><div class="two"><input class="field" type="date" id="date" max="${today()}" value="${esc(it.date)}"><button class="btn" data-act="today">Aujourd’hui</button></div>` : ''}
+  <label for="date">Vu le</label><div id="drows"></div><div class="two"><button class="btn" data-act="today"></button><button class="btn" data-act="dadd">Autre date</button></div>` : ''}
   ${s || now ? `<label for="note">Mon avis</label><textarea class="field" id="note" placeholder="Ce que j’en ai pensé">${esc(it.note)}</textarea>` : ''}
   ${r?.overview ? `<h2>Synopsis</h2><p>${esc(r.overview)}</p>` : ''}
   <div class="facts">${it.genres?.length ? `<p><span class="soft">Genres</span> ${esc(it.genres.join(', '))}</p>` : ''}${makers.length ? `<p><span class="soft">${it.type === 'tv' ? 'Création' : 'Réalisation'}</span> ${names(makers)}</p>` : ''}${r ? `<p><span class="soft">En streaming</span> ${esc((streams.get(id) || []).slice(0, 6).map(x => x.name).join(', ')) || 'rien trouvé en France'} <span class="soft small">(source JustWatch)</span></p>${rentals.get(id)?.length ? `<p><span class="soft">À louer</span> ${esc(rentals.get(id).slice(0, 5).join(', '))}</p>` : ''}` : ''}</div>
   ${cast.length ? `<h2>Distribution</h2><div class="scroller">${cast.map(p => face(p, p.character)).join('')}</div>` : ''}
   ${recs.length ? `<h2>Dans le même esprit</h2><div class="scroller">${recs.map(card).join('')}</div>` : ''}`;
+  if (s) { dl = dates(it); drawDates(); }
+}
+let dl = []; // dates affichées sur la fiche, dans l'ordre des lignes ; une ligne vide attend sa date
+function drawDates() {
+  if (!dl.length) dl = [''];
+  $('#drows').innerHTML = dl.map((d, i) => `<div class="drow"><input class="field" type="date" id="date${i || ''}" data-i="${i}" max="${today()}" value="${esc(d)}" aria-label="${i ? 'Autre visionnage' : 'Vu le'}"><button class="btn" data-act="ddel" data-v="${i}" aria-label="Retirer cette date">×</button></div>`).join('');
+  dateText();
+}
+function dateText() { // sans redessiner les champs : le sélecteur de date resterait fermé sur iPhone
+  const n = dates({ again: dl }).length;
+  view.querySelector('label[for=date]').textContent = n > 1 ? `Vu ${n} fois` : 'Vu le';
+  view.querySelector('[data-act=today]').textContent = n ? 'Revu aujourd’hui' : 'Aujourd’hui';
+  $('#drows').classList.toggle('none', dl.length === 1 && !dl[0]);
 }
 // épisodes vus : jusqu'où j'en suis pour une série en cours, saisons cochées sinon
 const episodes = i => i.type !== 'tv' ? 0 : i.status === 'now' ? follow(i).done : aired(i).filter(s => i.seen?.includes(s.n)).reduce((n, s) => n + s.c, 0);
-const minutes = i => (i.runtime || 0) * (i.type === 'movie' ? 1 : episodes(i));
+const minutes = i => (i.runtime || 0) * (i.type === 'movie' ? Math.max(1, dates(i).length) : episodes(i)); // un film revu compte à chaque fois
 let filling = false;
 function stats() {
   const has = t => Object.values(items).some(i => i.type === t && ['seen', 'now'].includes(i.status));
@@ -286,8 +302,9 @@ function stats() {
     const long = mine.map(i => [i.title, episodes(i), i.id]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
     h += bars('Épisodes vus par série', '', long.slice(0, 8));
     if (long.length > 8) h += `<details class="bio"><summary>Les ${long.length - 8} autres séries</summary>${bars('', '', long.slice(8))}</details>`;
+    h += bars(tv ? 'Les plus revues' : 'Les plus revus', '', l.map(i => [i.title, dates(i).length, i.id]).filter(x => x[1] > 1).sort((a, b) => b[1] - a[1]).slice(0, 8));
     h += bars('Genres les plus vus', 'genre', tally(l.flatMap(i => i.genres || [])).sort((a, b) => b[1] - a[1]).slice(0, 6));
-    h += bars(tv ? 'Vues par année' : 'Vus par année', 'an', tally(l.filter(i => i.date).map(i => i.date.slice(0, 4))).sort((a, b) => b[0] - a[0]).slice(0, 8));
+    h += bars(tv ? 'Vues par année' : 'Vus par année', 'an', tally(l.flatMap(i => [...new Set(dates(i).map(d => d.slice(0, 4)))])).sort((a, b) => b[0] - a[0]).slice(0, 8));
     const off = both.map(i => [i, i.rating - i.vote]).filter(x => Math.abs(x[1]) >= 1.5).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10);
     if (off.length) h += `<h2>En désaccord avec le public</h2><p class="soft" style="margin-bottom:12px">${Math.abs(gap) < .05 ? 'En moyenne, mes notes collent à celles du public.' : `En moyenne, je note ${dec(Math.abs(gap))} point ${gap > 0 ? 'au-dessus' : 'en dessous'} du public.`}</p><div class="scroller">${off.map(x => card(x[0])).join('')}</div>`;
   } else h += `<p class="soft" style="margin-top:20px">Les chiffres apparaîtront après ${tv ? 'la première série marquée comme vue ou en cours' : 'le premier film marqué comme vu'}.</p>`;
@@ -305,8 +322,8 @@ function stats() {
 function statList(r) {
   const [, type, sort, raw] = r.match(/^liste-(movie|tv)-(note|genre|an)-(.+)$/), tv = type === 'tv';
   let v = raw; try { v = decodeURIComponent(raw); } catch {}
-  const test = { note: i => i.rating === +v, genre: i => (i.genres || []).includes(v), an: i => (i.date || '').slice(0, 4) === v }[sort];
-  const l = all('seen').filter(i => i.type === type && test(i)).sort((a, b) => sort === 'an' ? b.date.localeCompare(a.date) : (b.rating || 0) - (a.rating || 0) || a.title.localeCompare(b.title, 'fr'));
+  const test = { note: i => i.rating === +v, genre: i => (i.genres || []).includes(v), an: i => dates(i).some(d => d.slice(0, 4) === v) }[sort];
+  const l = all('seen').filter(i => i.type === type && test(i)).sort((a, b) => sort === 'an' ? dates(b).find(d => d.slice(0, 4) === v).localeCompare(dates(a).find(d => d.slice(0, 4) === v)) : (b.rating || 0) - (a.rating || 0) || a.title.localeCompare(b.title, 'fr'));
   view.innerHTML = `<header class="top"><h1>${sort === 'note' ? `${tv ? 'Notées' : 'Notés'} ${esc(v)} / 10` : sort === 'an' ? `${tv ? 'Vues' : 'Vus'} en ${esc(v)}` : esc(v)}</h1><button class="btn" data-act="back">Retour</button></header><p class="soft" style="margin-bottom:16px">${l.length ? plural(l.length, tv ? 'série' : 'film') : 'Aucun titre ici pour le moment.'}</p><div class="grid">${l.map(card).join('')}</div>`;
 }
 
@@ -317,7 +334,7 @@ function calDays() {
   const m = new Map(), at = (d, it) => { if (!m.has(d)) m.set(d, new Map()); const l = m.get(d); if (!l.has(it.id)) l.set(it.id, { it, eps: [], whole: false }); return l.get(it.id); };
   for (const it of Object.values(items)) {
     if (it.status === 'watch') continue;
-    if (it.status === 'seen' && it.date) at(it.date, it).whole = true;
+    if (it.status === 'seen') dates(it).forEach((d, i, l) => { const x = at(d, it); x.whole = true; x.again = i < l.length - 1; });
     for (const x of it.log || []) at(x.d, it).eps.push(x);
   }
   return m;
@@ -349,14 +366,14 @@ function calDay() {
   const box = $('#calday');
   if (!calD.startsWith(calM)) { box.innerHTML = '<p class="soft" style="margin-top:22px">Touche un jour pour voir ce que tu as regardé.</p>'; return; }
   const l = [...(calDays().get(calD)?.values() || [])], t = new Date(calD + 'T00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-  const what = x => x.it.type === 'movie' ? 'Film' : x.eps.length ? x.eps.sort((a, b) => a.s - b.s || a.e - b.e).map(epName).join(', ') : 'Série terminée';
+  const what = x => x.it.type === 'movie' ? (x.again ? 'Film, revu' : 'Film') : x.eps.length ? x.eps.sort((a, b) => a.s - b.s || a.e - b.e).map(epName).join(', ') : x.again ? 'Série, revue' : 'Série terminée';
   box.innerHTML = `<h2>${t[0].toUpperCase() + t.slice(1)}</h2>${l.map(x => `<div class="row"><a href="#${esc(x.it.id)}">${poster(x.it, 'w185')}<div><strong>${esc(x.it.title)}</strong><span class="soft small">${what(x)}</span></div></a>${x.it.rating ? `<span class="mine" aria-label="Ma note">${x.it.rating}</span>` : ''}</div>`).join('') || '<p class="soft">Rien de noté ce jour-là.</p>'}
-  ${calAdd ? `<div class="caladd"><input class="field" id="calq" type="search" autocomplete="off" placeholder="Un titre déjà vu, sans date" aria-label="Chercher un titre déjà vu, sans date" value="${esc(calQ)}"><div id="calres"></div><button class="btn wide" data-act="cadd">Fermer</button></div>` : '<button class="btn wide again" data-act="cadd">Ajouter un titre à ce jour</button>'}`;
+  ${calAdd ? `<div class="caladd"><input class="field" id="calq" type="search" autocomplete="off" placeholder="Un titre déjà vu" aria-label="Chercher un titre déjà vu" value="${esc(calQ)}"><div id="calres"></div><button class="btn wide" data-act="cadd">Fermer</button></div>` : '<button class="btn wide again" data-act="cadd">Ajouter un titre à ce jour</button>'}`;
   if (calAdd) calFind();
 }
 function calFind() {
-  const l = Object.values(items).filter(i => i.status === 'seen' && !i.date && fold(i.title).includes(fold(calQ.trim()))).sort((a, b) => b.added - a.added);
-  $('#calres').innerHTML = (l.slice(0, 20).map(i => `<div class="row"><a href="#${esc(i.id)}">${poster(i, 'w185')}<div><strong>${esc(i.title)}</strong><span class="soft small">${kind(i.type)}${i.year ? ', ' + esc(i.year) : ''}</span></div></a><button class="btn" data-act="cput" data-id="${esc(i.id)}" aria-label="Ajouter ${esc(i.title)}">Ajouter</button></div>`).join('') || `<p class="soft">Aucun titre vu sans date${calQ.trim() ? ' à ce nom' : ''}. S’il n’est pas dans ta collection, <a href="#chercher">ajoute-le d’abord</a>.</p>`) + (l.length > 20 ? `<p class="soft small">Et ${l.length - 20} autres : tape un nom pour les trouver.</p>` : '');
+  const l = Object.values(items).filter(i => i.status === 'seen' && !dates(i).includes(calD) && fold(i.title).includes(fold(calQ.trim()))).sort((a, b) => !!a.date - !!b.date || b.added - a.added); // sans date d'abord
+  $('#calres').innerHTML = (l.slice(0, 20).map(i => `<div class="row"><a href="#${esc(i.id)}">${poster(i, 'w185')}<div><strong>${esc(i.title)}</strong><span class="soft small">${kind(i.type)}${i.year ? ', ' + esc(i.year) : ''}${i.date ? `<br>Vu le ${day(i.date)}` : ''}</span></div></a><button class="btn" data-act="cput" data-id="${esc(i.id)}" aria-label="Ajouter ${esc(i.title)}">Ajouter</button></div>`).join('') || `<p class="soft">Aucun titre vu${calQ.trim() ? ' à ce nom' : ' à ajouter'}. S’il n’est pas dans ta collection, <a href="#chercher">ajoute-le d’abord</a>.</p>`) + (l.length > 20 ? `<p class="soft small">Et ${l.length - 20} autres : tape un nom pour les trouver.</p>` : '');
 }
 
 /* ---------- Tri par glissement ---------- */
@@ -828,6 +845,7 @@ const str = v => typeof v === 'string' ? v : '', num = v => Number.isFinite(v) ?
 function clean(i) { // n'accepte d'un fichier que des champs bien formés
   if (!i || !['movie', 'tv'].includes(i.type) || !Number.isInteger(i.tid) || !['seen', 'watch', 'now'].includes(i.status) || (i.status === 'now' && i.type !== 'tv')) return null;
   const o = { id: i.type + '-' + i.tid, type: i.type, tid: i.tid, title: str(i.title) || 'Sans titre', year: str(i.year), poster: /^\/[\w.-]+$/.test(i.poster) ? i.poster : '', vote: num(i.vote), votes: num(i.votes), status: i.status, rating: Math.min(10, Math.max(0, Math.round(num(i.rating)))), date: /^\d{4}-\d\d-\d\d$/.test(i.date) ? i.date : '', note: str(i.note), fav: !!i.fav, added: num(i.added), mod: num(i.mod), runtime: num(i.runtime), full: !!i.full, genres: (Array.isArray(i.genres) ? i.genres : []).filter(str) };
+  const again = (Array.isArray(i.again) ? i.again : []).filter(d => /^\d{4}-\d\d-\d\d$/.test(d)); if (again.length) o.again = again;
   if (i.type === 'tv') { o.seasons = (Array.isArray(i.seasons) ? i.seasons : []).map(s => ({ n: num(s?.n), c: num(s?.c) })); o.seen = (Array.isArray(i.seen) ? i.seen : []).filter(Number.isInteger); const log = (Array.isArray(i.log) ? i.log : []).filter(x => /^\d{4}-\d\d-\d\d$/.test(x?.d) && Number.isInteger(x.s) && Number.isInteger(x.e)).map(x => ({ d: x.d, s: x.s, e: x.e })); if (log.length) o.log = log; const ep = x => x && Number.isInteger(x.s) && Number.isInteger(x.e) ? { s: x.s, e: x.e, d: /^\d{4}-\d\d-\d\d$/.test(x.d) ? x.d : '' } : null; o.last = ep(i.last); o.next = ep(i.next); o.ended = !!i.ended; o.sr = Object.fromEntries(Object.entries(i.sr || {}).filter(([k, v]) => /^\d+$/.test(k) && Number.isInteger(v) && v >= 1 && v <= 10)); if (ep(i.at)) o.at = { s: i.at.s, e: i.at.e }; }
   return o;
 }
@@ -873,7 +891,7 @@ view.addEventListener('click', e => {
     cadd() { calAdd = !calAdd; calQ = ''; calDay(); if (calAdd) $('#calq').focus({ preventScroll: true }); },
     cput() {
       const q = b.dataset.id, old = { ...items[q] }, again = () => { const y = scrollY; calendar(); scrollTo(0, y); };
-      put(q, { date: calD }); calAdd = false; calQ = ''; again();
+      setDates(q, [...dates(old), calD]); calAdd = false; calQ = ''; again();
       toast(`${old.title} rangé au ${day(calD)}`, 'Annuler', () => { items[q] = old; save(); if (route() === 'calendrier') again(); else render(); });
     },
     bilan() { prefs.bilan = v; write('cine.prefs', prefs); stats(); view.querySelector(`[data-act=bilan][data-v=${v}]`).focus({ preventScroll: true }); },
@@ -893,7 +911,15 @@ view.addEventListener('click', e => {
     fav() { put(id, { status: it?.status || 'seen', fav: !it?.fav }); render(); },
     rate() { const n = +v; put(id, { status: it?.status === 'now' ? 'now' : 'seen', rating: it?.rating === n ? 0 : n }); render(); view.querySelector(`[data-act=rate][data-v="${n}"]`)?.focus({ preventScroll: true }); },
     season() { const n = +v, s = it.seen || []; put(id, { seen: s.includes(n) ? s.filter(x => x !== n) : [...s, n] }); render(); },
-    today() { put(id, { date: today() }); render(); },
+    today() {
+      if (dl.includes(today())) { toast('Déjà noté aujourd’hui'); return; }
+      dl = [today(), ...dl.filter(Boolean)]; setDates(id, dl); drawDates();
+    },
+    dadd() { if (!dl.includes('')) { dl.push(''); drawDates(); } const f = $('#drows').querySelectorAll('input')[dl.indexOf('')]; f.focus({ preventScroll: true }); try { f.showPicker?.(); } catch { /* le champ reste à toucher */ } },
+    ddel() {
+      const old = [...dl], gone = dl.splice(+v, 1)[0]; setDates(id, dl); drawDates();
+      if (gone) toast('Date retirée', 'Annuler', () => { setDates(id, old); render(); });
+    },
     swyes() { decide('yes'); }, swno() { decide('no'); }, swlater() { decide('later'); }, swrate() { decide('yes', +v); }, undo: undoSwipe, group() { openGroup(b.dataset.id); },
     reskip() { skipped = new Set(); reached = {}; past = []; write('cine.skip', []); write('cine.deck', {}); startDeck(); },
     answer() { answer(v); },
@@ -930,7 +956,7 @@ view.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'sort' || t.id === 'genre') { prefs[t.id] = t.value; write('cine.prefs', prefs); fill(status()); }
   if (['dtype', 'decade', 'country'].includes(t.id)) { prefs[t.id] = t.value; write('cine.prefs', prefs); startDeck(); }
-  if (t.id === 'date' && items[route()]) put(route(), { date: t.value });
+  if (t.type === 'date' && t.dataset.i && items[route()]) { dl[t.dataset.i] = t.value; setDates(route(), dl); dateText(); }
   if (t.id === 'calm') { calM = t.value; calAdd = false; calendar(); $('#calm').focus({ preventScroll: true }); }
   if (t.id === 'atS') setAt(route(), { s: +t.value, e: 0 });
   if (t.id === 'atE') setAt(route(), { s: +$('#atS').value, e: +t.value });

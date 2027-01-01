@@ -186,3 +186,4 @@ nav::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1
 .cal [aria-current] span{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:2px;color:var(--hot)}.cal .has[aria-current] img+span{color:#fff}
 .cal button[aria-pressed=true]{outline:3px solid var(--hot);outline-offset:1px}
 .caladd{margin-top:16px;padding:14px;border-radius:24px;background:var(--seat)}.caladd .field{background:var(--seat2)}.caladd .btn.wide{margin-top:8px}#calres{margin:8px 0}
+.drow{display:grid;grid-template-columns:1fr 50px;gap:8px;margin-bottom:8px}.drow .btn{padding:0;font-size:24px;line-height:1}#drows.none .drow{grid-template-columns:1fr}#drows.none .btn{display:none}
