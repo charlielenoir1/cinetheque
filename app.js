@@ -87,12 +87,14 @@ async function complete() { // complète durée et genres des ajouts rapides
   if (!key) return;
   for (const it of Object.values(items).filter(i => !i.full).slice(0, 20)) { try { await details(it.id); } catch { return; } }
 }
-function put(id, change) {
+// Passer un titre en « vu », c'est l'avoir vu aujourd'hui. Sauf bulk : tri par glissement et notation groupée, qui rattrapent d'anciens titres.
+function put(id, change, bulk) {
   const base = items[id] || { ...known.get(id), added: Date.now(), rating: 0, date: '', note: '', fav: false };
   if (!base.id) return;
   const was = base.status;
   items[id] = { ...base, ...change, mod: Date.now() };
   const it = items[id];
+  if (it.status === 'seen' && was !== 'seen' && !bulk) { const l = dates({ again: [today(), ...dates(it)] }); it.date = l[0]; it.again = l.slice(1); }
   if (it.status === 'seen' && was !== 'seen') { it.added = Date.now(); if (it.type === 'tv' && (was === 'now' || !it.seen?.length)) it.seen = (it.seasons || []).map(s => s.n); }
   if (it.status === 'now' && was !== 'now' && !it.at) { // une série déjà vue reprend après sa dernière saison cochée
     const s = was === 'seen' && it.seasons?.filter(x => it.seen?.includes(x.n)).at(-1);
@@ -446,7 +448,7 @@ function decide(dir, rating = 0) {
   const it = deck[0], el = $('.swipe'); if (!it || !el) return;
   past.push({ it, dir }); if (past.length > 50) past.shift();
   if (dir === 'no') { skipped.add(it.id); write('cine.skip', [...skipped]); }
-  else { put(it.id, { status: dir === 'yes' ? 'seen' : 'watch', rating }); tally++; if (!known.get(it.id)?.full) details(it.id).catch(() => {}); }
+  else { put(it.id, { status: dir === 'yes' ? 'seen' : 'watch', rating }, true); tally++; if (!known.get(it.id)?.full) details(it.id).catch(() => {}); }
   reached[deckKey()] = it.pg; write('cine.deck', reached);
   if (!matchMedia('(prefers-reduced-motion:reduce)').matches) { // la carte s'envole pendant que la suivante est déjà active
     const g = document.createElement('div');
@@ -771,13 +773,13 @@ async function openGroup(id) {
       if (!seen.length) { toast('Choisis au moins une saison'); return; }
       const sr = Object.fromEntries(seen.filter(x => x.v).map(x => [x.k, x.v])), l = Object.values(sr);
       before[id] = items[id] && { ...items[id] };
-      put(id, { status: items[id]?.status === 'now' ? 'now' : 'seen', seen: seen.map(x => x.k), sr, rating: l.length ? Math.round(mean(l)) : items[id]?.rating || 0 });
+      put(id, { status: items[id]?.status === 'now' ? 'now' : 'seen', seen: seen.map(x => x.k), sr, rating: l.length ? Math.round(mean(l)) : items[id]?.rating || 0 }, true);
     } else {
       for (const x of rows) {
         const old = items[x.k];
         if (x.v === value(old)) continue;
         before[x.k] = old && { ...old };
-        if (x.v === '') delete items[x.k]; else put(x.k, { status: 'seen', rating: x.v });
+        if (x.v === '') delete items[x.k]; else put(x.k, { status: 'seen', rating: x.v }, true);
       }
       save();
     }
@@ -902,7 +904,7 @@ view.addEventListener('click', e => {
     quick() {
       const q = b.dataset.id, old = items[q];
       if (old?.status === 'seen') { drop(q); return; }
-      put(q, { status: 'seen' }); b.setAttribute('aria-pressed', true); toast('Ajouté aux titres vus', 'Noter', () => location.hash = q); details(q).catch(() => {});
+      put(q, { status: 'seen' }); b.setAttribute('aria-pressed', true); toast('Vu aujourd’hui, ajouté à ton calendrier', 'Noter', () => location.hash = q); details(q).catch(() => {});
     },
     seen() { it?.status === 'seen' ? drop(id) : (put(id, { status: 'seen' }), render()); },
     watch() { it?.status === 'watch' ? drop(id) : change(id, { status: 'watch' }); },
@@ -929,7 +931,7 @@ view.addEventListener('click', e => {
     restart() { ans = {}; step = 0; pool = null; quizSeq++; render(); scrollTo(0, 0); },
     other() { pool.push(pool.shift()); drawPick(); scrollTo(0, 0); },
     pickwatch() { const q = pool[0].id; if (items[q]?.status === 'watch') drop(q); else { put(q, { status: 'watch' }); render(); toast('Ajouté à À voir'); } },
-    pickseen() { const p = pool[0], old = items[p.id]; put(p.id, { status: 'seen' }); details(p.id).catch(() => {}); render(); scrollTo(0, 0); toast('Ajouté aux titres vus', 'Annuler', () => { if (old) items[p.id] = old; else delete items[p.id]; save(); if (pool) pool.unshift(p); render(); }); },
+    pickseen() { const p = pool[0], old = items[p.id]; put(p.id, { status: 'seen' }); details(p.id).catch(() => {}); render(); scrollTo(0, 0); toast('Vu aujourd’hui, ajouté à ton calendrier', 'Annuler', () => { if (old) items[p.id] = old; else delete items[p.id]; save(); if (pool) pool.unshift(p); render(); }); },
     fynew() { forYouPage(true); scrollTo(0, 0); },
     fywatch() { const q = b.dataset.id; put(q, { status: 'watch' }); details(q).catch(() => {}); render(); toast('Ajouté à À voir', 'Annuler', () => { delete items[q]; save(); render(); }); },
     fyno() { const q = b.dataset.id, keep = () => write('cine.nope', [...nope]); nope.add(q); keep(); render(); toast('Ce titre ne sera plus proposé', 'Annuler', () => { nope.delete(q); keep(); render(); }); },
